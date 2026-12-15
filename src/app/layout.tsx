@@ -1,3 +1,4 @@
+import { LiveGuide } from "@/components/LiveGuide";
 import type { Metadata } from "next";
 import type { ReactNode } from "react";
 
@@ -26,6 +27,7 @@ export default function RootLayout({ children }: RootLayoutProps) {
       <body>
         {children}
         <SchedulerInteractionPolish />
+        <LiveGuide />
       </body>
     </html>
   );

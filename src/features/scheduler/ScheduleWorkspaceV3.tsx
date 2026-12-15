@@ -1087,7 +1087,7 @@ export function ScheduleWorkspaceV3({refreshKey=0,onGenerate}:{refreshKey?:numbe
   }
 
   return (
-    <div className="schedule-page">
+    <div className="schedule-page" data-live-busy={working||loading} data-live-version={gridVersion}>
       <header className="page-header">
         <div>
           <p className="page-eyebrow">SOS CLINIC SCHEDULING</p>
@@ -1127,7 +1127,7 @@ export function ScheduleWorkspaceV3({refreshKey=0,onGenerate}:{refreshKey?:numbe
         <div className="toolbar-group">
           <button type="button" className={`button ${manualMode ? "button-warning" : "button-secondary"}`} disabled={working || loading || staff.length === 0} onClick={toggleManualMode}>Manual Mode: {manualMode ? "On" : "Off"}</button>
           <button type="button" className="button button-secondary" disabled={working || loading || staff.length === 0} onClick={() => void requestGenerateWeek()}>Auto Generate Week</button>
-          {onGenerate&&<button type="button" className="button button-primary" disabled={working||loading||demoMode||!locationId} onClick={onGenerate}>✦ AI Generate</button>}
+          {onGenerate&&<button type="button" className="button button-primary" disabled={working||loading||demoMode||!locationId} data-live-generate="true" onClick={onGenerate}>✦ AI Generate</button>}
           <button type="button" className="button button-primary" disabled={working || loading || staff.length === 0} onClick={() => void requestAutoGenerate()}>{working ? "Working..." : "Auto Generate Day"}</button>
         </div>
       </section>

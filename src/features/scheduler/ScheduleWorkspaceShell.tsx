@@ -114,7 +114,17 @@ export function ScheduleWorkspaceShell() {
     }
   }
 
+  useEffect(()=>{
+    function refresh(){
+      setStaffReloadKey(k=>k+1);
+      setClientRefreshKey(k=>k+1);
+    }
+    window.addEventListener("sos:refresh",refresh);
+    return ()=>window.removeEventListener("sos:refresh",refresh);
+  },[]);
+
   function handleAiChanged(effectiveDate?: string) {
+    window.dispatchEvent(new Event("sos:watch"));
     if (effectiveDate) {
       selectDate(effectiveDate);
       setContext((current) =>

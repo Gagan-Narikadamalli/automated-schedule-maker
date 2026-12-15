@@ -1,0 +1,21 @@
+.launch,.dock{position:fixed;bottom:29px;z-index:91;font:500 14px/1.45 system-ui;box-shadow:0 8px 35px #062c4b39}
+.launch{right:98px;display:flex;align-items:center;gap:7px;border:1px solid #106d72;background:#094e58;color:white;border-radius:28px;padding:12px 17px;font-weight:700;cursor:pointer}
+.dock{left:16px;width:min(360px,calc(100vw - 32px));max-height:60dvh;overflow:auto;background:white;color:#17354a;border:1px solid #d3e3eb;border-radius:18px;padding:14px;overflow-wrap:anywhere}
+.dock header,.row{display:flex;gap:8px;align-items:center}
+.dock header{margin-bottom:8px}
+.dock header span{margin-left:auto;color:#076b62}
+.dock button,.row input{border:1px solid #c8dbe3;border-radius:10px;padding:8px 10px;background:#f6fafc;color:inherit;font:inherit}
+.dock button{cursor:pointer;display:grid;place-items:center;font-weight:650}
+.dock button:disabled{opacity:.5}
+.dock .primary{background:#09635f;color:white}
+.dock .recording{background:#a93542;color:white}
+.row{margin-top:10px}
+.row input{flex:1;min-width:0;font-size:16px;background:#fff}
+.heard{color:#08726a;font-weight:700}
+.dock details{font-size:13px;margin-top:9px}
+.dock summary{cursor:pointer}
+.pointer,.ghost{position:fixed;left:0;top:0;z-index:99999;pointer-events:none;padding:6px 11px;background:#075556;color:white;border-radius:0 12px 12px;font:700 14px system-ui;box-shadow:0 5px 16px #1234}
+.pointer{opacity:0;transition:transform .4s ease,opacity .15s}
+.ghost{border-radius:6px;min-width:75px;text-align:center}
+@media(max-width:850px){.dock{bottom:8px;left:8px;width:calc(100vw - 16px)}.launch{right:91px;bottom:20px}}
+@media(prefers-reduced-motion:reduce){.pointer{transition:none}}

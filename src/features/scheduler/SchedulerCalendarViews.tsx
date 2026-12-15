@@ -223,7 +223,7 @@ export function SchedulerCalendarViews({
         <button
           type="button"
           role="tab"
-          aria-selected={view === "STAFF"}
+          data-live-view="STAFF" aria-selected={view === "STAFF"}
           className={view === "STAFF" ? styles.viewTabActive : styles.viewTab}
           onClick={() => onViewChange("STAFF")}
         >
@@ -233,7 +233,7 @@ export function SchedulerCalendarViews({
         <button
           type="button"
           role="tab"
-          aria-selected={view === "CLIENT"}
+          data-live-view="CLIENT" aria-selected={view === "CLIENT"}
           className={view === "CLIENT" ? styles.viewTabActive : styles.viewTab}
           onClick={() => onViewChange("CLIENT")}
         >

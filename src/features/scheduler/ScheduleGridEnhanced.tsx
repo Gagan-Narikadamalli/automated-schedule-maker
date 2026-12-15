@@ -1678,6 +1678,7 @@ export function ScheduleGridEnhanced({
               <th className="schedule-time-column">Time</th>
               {columns.map((column, columnIndex) => (
                 <th
+                  data-live-person={column.temporary?undefined:column.id} data-live-name={column.name}
                   key={column.id}
                   className={`schedule-staff-heading ${column.temporary ? styles.scratchHeader : ""} ${column.onHold ? styles.heldStaffHeader : ""} ${columnIndex === staff.length ? styles.scratchDivider : ""}`}
                   title={column.temporary ? "Temporary scratch space. Scratch cells are not saved to MongoDB." : column.onHold ? "This employee is on hold and excluded from working totals." : undefined}
@@ -1726,6 +1727,8 @@ export function ScheduleGridEnhanced({
 
                   return (
                     <td
+                      data-live-staff={column.temporary?undefined:column.id} data-live-time={timeSlot.startTime}
+                      data-live-client={cell.clientCode??""} data-live-kind={cell.assignmentType}
                       key={`${timeSlot.startTime}-${column.id}`}
                       className={`${cellClassName(cell, selected)} ${scratchColumn ? styles.scratchCell : ""} ${column.onHold ? styles.heldStaffCell : ""} ${columnIndex === staff.length ? styles.scratchDivider : ""} ${dragTarget ? "schedule-cell-drop-target" : ""}`}
                       style={{ backgroundColor: column.onHold ? "#E7EAED" : cell.color }}

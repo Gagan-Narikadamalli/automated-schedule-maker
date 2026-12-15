@@ -14,6 +14,7 @@ import {
   isSchedulerConversationEndReply,
 } from "@/features/ai/schedulerConversationLifecycle";
 
+import { parseCommand } from "@/features/ai/liveCommands";
 import { CalendarResult } from "./CalendarResult";
 import {answerCalendarQuestion,calendarIntent,workWeek,type CalendarCard,type CalendarAction} from "@/features/ai/calendarActions";
 import styles from "./ScheduleAssistant.module.css";
@@ -734,7 +735,22 @@ export function ScheduleAssistant({ onScheduleChanged,context,previewRequest=0 }
     }finally{busyCalendar.current=false;setWorking(false);}
   }
 
-  async function askScheduler(event?: FormEvent, requestedMessage?: string) {
+  useEffect(()=>{
+    function handleGuide(event:Event){
+      const command=(event as CustomEvent<string>).detail;
+      if(command==="close"){setOpen(false);return;}
+      setOpen(true);
+      if(working)return;
+      if(command==="preview"||command==="inspect"||command==="repair"||command==="week")void calendarAction(command);
+      else if(command==="apply"&&lastCard?.fingerprint)void calendarAction("apply",lastCard);
+      else if(command==="apply")setStatus("Generate a preview first, then apply it.");
+      else if(command.startsWith("draft:"))setInput(command.slice(6));
+      else if(command==="send"&&input.trim())void askScheduler(undefined,undefined,true);
+    }
+    window.addEventListener("sos:assistant",handleGuide);
+    return ()=>window.removeEventListener("sos:assistant",handleGuide);
+  });
+  async function askScheduler(event?: FormEvent, requestedMessage?: string, fromGuide=false) {
     event?.preventDefault();
     const selectedAttachments = attachments;
     const message =
@@ -746,6 +762,15 @@ export function ScheduleAssistant({ onScheduleChanged,context,previewRequest=0 }
     const requestContext = getRequestContext();
     if (!message || !requestContext.locationId || working) return;
 
+    const live=parseCommand(message);
+    if(!fromGuide&&!selectedAttachments.length&&(
+      ["move","swap","break","view","date","clinic"].includes(live.type)||
+      (live.type==="page"&&/^(open|go to|take me to|switch to)/i.test(message))||
+      (live.type==="find"&&/^(highlight|select|focus on)/i.test(message)))){
+      setInput("");setOpen(false);
+      window.dispatchEvent(new CustomEvent("sos:command",{detail:message}));
+      return;
+    }
     if(!selectedAttachments.length&&lastCard&&lastCard.locationId===requestContext.locationId&&lastCard.date===requestContext.date){
       if(lastCard.fingerprint&&/^(apply|save) (it|this plan|the proposal|the preview)[.!]?$/i.test(message)){
         setInput("");
@@ -965,6 +990,7 @@ export function ScheduleAssistant({ onScheduleChanged,context,previewRequest=0 }
               <h2>Schedule Assistant</h2>
             </div>
             <div className={styles.headerActions}>
+              <button type="button" disabled={working} className={styles.helpButton} title="Open live controls" onClick={()=>{setOpen(false);window.dispatchEvent(new Event("sos:live"));}}>Live</button>
               <button type="button" disabled={working} className={styles.helpButton} onClick={()=>{resetConversation();void clearPendingAiState(locationId);}}>New chat</button>
               <button
                 type="button"
