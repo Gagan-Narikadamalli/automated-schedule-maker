@@ -986,3 +986,28 @@
   color: #8094a1;
   font-size: 9.5px;
 }
+
+.panel{height:min(850px,calc(100dvh - 105px));max-height:calc(100dvh - 105px)}
+.panel .messages{min-height:90px;overscroll-behavior:contain}
+.panel .header{padding:12px 16px}
+.panel .contextRow{font-size:14px;color:#184560;flex-wrap:wrap}
+.contextRow time{font-variant-numeric:tabular-nums}
+.contextRow>span{margin-left:auto;color:#176457}
+.panel .providerNote,.panel .promptHint,.panel .attachmentHint{display:none}
+.panel .providerSection{padding:6px 14px}
+.panel .quickActions{flex-wrap:nowrap;overflow:auto;gap:6px}
+.panel .generateDayButton{white-space:nowrap;flex-shrink:0;min-height:36px;font-size:13px;padding:7px 10px}
+.quickActions button:not(:first-child),.example{background:white;color:#165376;border:1px solid #bdd7df;box-shadow:none}
+.example{display:block;text-align:left;padding:8px 10px;margin:6px 0;border-radius:10px;font:inherit;cursor:pointer}
+.calendarResult{font-size:14px;margin-top:10px;color:#173c54}
+.metrics{display:flex;gap:6px;flex-wrap:wrap}
+.metrics div{flex:1;background:#e5f5f2;color:#14534e;border-radius:9px;padding:8px;font-size:13px}
+.metrics b{display:block;font-size:18px}
+.calendarResult details{border-bottom:1px solid #dae6ec;padding:8px 0}
+.calendarResult summary{cursor:pointer;font-weight:650}
+.calendarResult details>div{max-height:175px;overflow:auto}
+.calendarResult p{margin:6px 0}
+.calendarResult input{width:100%;padding:8px;margin-top:6px;border:1px solid #b7c9d3;border-radius:7px;font-size:16px}
+.calendarResult button{margin-top:12px}
+.panel .status{max-height:42px;overflow:auto}
+@media(max-height:600px){.panel{overflow:auto}.panel .messages{min-height:185px}}

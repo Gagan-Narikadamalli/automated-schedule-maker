@@ -1,7 +1,7 @@
 "use client";
 
 import {
-  useEffect,
+  useEffect, useRef,
   useMemo,
   useState,
   type ChangeEvent,
@@ -14,6 +14,8 @@ import {
   isSchedulerConversationEndReply,
 } from "@/features/ai/schedulerConversationLifecycle";
 
+import { CalendarResult } from "./CalendarResult";
+import {answerCalendarQuestion,calendarIntent,workWeek,type CalendarCard,type CalendarAction} from "@/features/ai/calendarActions";
 import styles from "./ScheduleAssistant.module.css";
 
 type LocationOption = {
@@ -55,6 +57,8 @@ type ChatAttachment = {
 };
 
 type ChatMessage = {
+  card?:CalendarCard;
+  relatedPreview?:string;
   id: string;
   role: "user" | "assistant";
   text: string;
@@ -74,6 +78,7 @@ type WorkspaceContext = {
 };
 
 type ScheduleAssistantProps = {
+  context?:WorkspaceContext|null;previewRequest?:number;
   onScheduleChanged?: (effectiveDate?: string) => void;
 };
 
@@ -392,11 +397,11 @@ function readWorkspaceContext(): WorkspaceContext | null {
     locationId,
     locationName,
     date,
-    dateSelectionExplicit: dateInput?.dataset.aiDateExplicit === "true",
+    dateSelectionExplicit: true,
   };
 }
 
-export function ScheduleAssistant({ onScheduleChanged }: ScheduleAssistantProps) {
+export function ScheduleAssistant({ onScheduleChanged,context,previewRequest=0 }: ScheduleAssistantProps) {
   const [open, setOpen] = useState(false);
   const [showHelp, setShowHelp] = useState(false);
   const [locations, setLocations] = useState<LocationOption[]>([]);
@@ -652,6 +657,83 @@ export function ScheduleAssistant({ onScheduleChanged }: ScheduleAssistantProps)
     }
   }
 
+  const lastCard=messages.find(m=>m.id===(messages.at(-1)?.relatedPreview??messages.at(-1)?.id))?.card;
+  const log=useRef<HTMLDivElement>(null);
+  const seenPreview=useRef(0);
+  const busyCalendar=useRef(false);
+  useEffect(()=>{
+    if(!context)return;
+    if(locationId&&context.locationId!==locationId&&!working){
+      setMessages([]);setAttachments([]);setInput("");setMode(null);
+    }
+    if(!working){
+      setDate(context.date);setLocationId(context.locationId);setDateSelectionExplicit(true);
+    }
+  },[context?.locationId,context?.date,working]);
+  useEffect(()=>{
+    if(!previewRequest||previewRequest===seenPreview.current)return;
+    seenPreview.current=previewRequest;
+    setOpen(true);
+    if(!working)void calendarAction("preview");
+  },[previewRequest]);
+  useEffect(()=>{
+    const node=log.current;
+    if(node&&open){
+      if(messages.at(-1)?.card&&!working)node.lastElementChild?.scrollIntoView({block:"start"});
+      else node.scrollTop=node.scrollHeight;
+    }
+  },[messages,working,open]);
+
+  async function calendarAction(action:CalendarAction,card?:CalendarCard){
+    const ctx=readWorkspaceContext();
+    if(working||busyCalendar.current)return;
+    if(!ctx){setStatus("Select a live clinic and date to use the calendar.");return;}
+    const {locationId:clinic,date:day,locationName:name}=ctx;
+    if(action==="apply"&&(!card?.fingerprint||card.locationId!==clinic||card.date!==day)){
+      setStatus("The calendar changed. Generate a new preview.");
+      return;
+    }
+    const week=workWeek(day);
+    if(action==="week"&&!window.confirm("Generate and save "+name+" from "+week.startDate+" through "+week.endDate+"? This replaces automatic assignments on those days."))return;
+    if(action==="repair"&&!window.confirm("Repair coverage and staff breaks at "+name+" on "+day+" and save the changes?"))return;
+    if(action==="apply"&&card&&(card.gaps.length||card.missing.length)&&!window.confirm("Apply this partial plan with "+card.gaps.length+" gaps and "+card.missing.length+" missing breaks?"))return;
+    const heading={preview:"Compare plans",inspect:"Review saved schedule",repair:"Repair coverage and breaks",apply:"Apply proposed schedule",week:"Generate work week"}[action];
+    busyCalendar.current=true;
+    setWorking(true);setShowHelp(false);setStatus(heading+" · "+day);
+    setMessages(old=>[...old,{role:"user",id:makeId("user"),text:heading+" · "+name+" · "+day,effectiveDate:day}]);
+    try{
+      const res=await fetch("/api/ai/calendar",{method:"POST",headers:{"Content-Type":"application/json"},
+        body:JSON.stringify({action,locationId:clinic,date:day,fingerprint:card?.fingerprint})});
+      const data=await res.json();
+      if(!res.ok)throw Error(data.error||"The calendar request failed.");
+      let text:string;
+      let result:CalendarCard|undefined;
+      if(action==="inspect"||action==="preview"){
+        const plan:CalendarCard=data;
+        result=plan;
+        text=action==="preview"
+          ? "**Proposed day · "+plan.strategies[0].label+"**\n\nUncovered blocks go from "+plan.before+" to "+plan.gaps.length+". I compared gaps, missed breaks and handoffs in that order. Nothing has been saved."
+          : "**Saved calendar · "+day+"**\n\n"+plan.gaps.length+" uncovered blocks. "+plan.events.length+" nap or speech blocks.";
+        setMode(plan.writesEnabled?"AUTONOMOUS":"READ_ONLY");
+      }else{
+        if(action==="week"){
+          text="**Work week · "+week.startDate+" to "+week.endDate+"**\n\n"+data.results.map((r:{date:string;skipped:boolean;reason?:string;uncoveredCount:number;unplacedBreakStaffIds:string[]})=>
+            r.date+" · "+(r.skipped?"Skipped · "+r.reason:r.uncoveredCount+" gaps · "+r.unplacedBreakStaffIds.length+" missed breaks")).join("\n");
+        }else{
+          text="**"+(action==="repair"?"Repaired":"Saved")+" · "+day+"**\n\n"+data.metrics.coveredClientSlots+"/"+data.metrics.requiredClientSlots+" required blocks covered. "+data.unplacedBreakStaffIds.length+" breaks need review. "+(data.reliefSwapCount??data.breakReliefSwapCount??0)+" relief transfers.";
+        }
+        const current=readWorkspaceContext();
+        if(current?.locationId===clinic&&current.date===day)onScheduleChanged?.(day);
+      }
+      setMessages(old=>[...old,{role:"assistant",id:makeId("assistant"),text,card:result,effectiveDate:day}]);
+      setStatus(name+" · "+day+" · "+(result?"Review ready":"Calendar updated"));
+    }catch(error){
+      const text=error instanceof Error?error.message:"Check the saved schedule before retrying.";
+      setMessages(old=>[...old,{role:"assistant",id:makeId("assistant"),text,effectiveDate:day}]);
+      setStatus("Check the calendar before retrying.");
+    }finally{busyCalendar.current=false;setWorking(false);}
+  }
+
   async function askScheduler(event?: FormEvent, requestedMessage?: string) {
     event?.preventDefault();
     const selectedAttachments = attachments;
@@ -664,6 +746,27 @@ export function ScheduleAssistant({ onScheduleChanged }: ScheduleAssistantProps)
     const requestContext = getRequestContext();
     if (!message || !requestContext.locationId || working) return;
 
+    if(!selectedAttachments.length&&lastCard&&lastCard.locationId===requestContext.locationId&&lastCard.date===requestContext.date){
+      if(lastCard.fingerprint&&/^(apply|save) (it|this plan|the proposal|the preview)[.!]?$/i.test(message)){
+        setInput("");
+        await calendarAction("apply",lastCard);
+        return;
+      }
+      const reply=answerCalendarQuestion(lastCard,message);
+      if(reply){
+        const relatedPreview=messages.at(-1)?.relatedPreview??messages.at(-1)?.id;
+        setInput("");
+        setMessages(old=>[...old,{id:makeId("user"),role:"user",text:message},
+          {id:makeId("assistant"),role:"assistant",text:reply,effectiveDate:lastCard.date,relatedPreview}]);
+        return;
+      }
+    }
+    const intent=calendarIntent(message);
+    if(intent&&!selectedAttachments.length){
+      setInput("");
+      await calendarAction(intent);
+      return;
+    }
     const latestAssistant = [...messages]
       .reverse()
       .find((entry) => entry.role === "assistant");
@@ -773,7 +876,8 @@ export function ScheduleAssistant({ onScheduleChanged }: ScheduleAssistantProps)
       ]);
 
       if (data.changed) {
-        onScheduleChanged?.(data.effectiveDate);
+        const visible=readWorkspaceContext();
+        if(visible?.locationId===requestContext.locationId&&visible.date===requestContext.date)onScheduleChanged?.(data.effectiveDate);
         if (data.effectiveDate) {
           setDate(data.effectiveDate);
           setDateSelectionExplicit(true);
@@ -861,6 +965,7 @@ export function ScheduleAssistant({ onScheduleChanged }: ScheduleAssistantProps)
               <h2>Schedule Assistant</h2>
             </div>
             <div className={styles.headerActions}>
+              <button type="button" disabled={working} className={styles.helpButton} onClick={()=>{resetConversation();void clearPendingAiState(locationId);}}>New chat</button>
               <button
                 type="button"
                 className={styles.helpButton}
@@ -880,39 +985,9 @@ export function ScheduleAssistant({ onScheduleChanged }: ScheduleAssistantProps)
             </div>
           </div>
 
-          <div className={styles.readOnlyNotice}>
-            <strong>
-              {mode === "AUTONOMOUS"
-                ? "Autonomous scheduler assistant"
-                : mode === "READ_ONLY"
-                  ? "Read-only scheduler assistant"
-                  : "Scheduler conversation"}
-            </strong>
-            <span>
-              {mode === "AUTONOMOUS"
-                ? "Can answer schedule questions, ask follow-ups, inspect date-specific context, and make scheduler changes through the existing rules and APIs."
-                : mode === "READ_ONLY"
-                  ? "Can inspect the scheduler website and answer schedule questions, but write actions are disabled."
-                  : "Ask any scheduler-related question naturally. The assistant will ask for a day/date when one is required instead of guessing."}
-            </span>
-          </div>
-
           <div className={styles.contextRow}>
-            <label>
-              Clinic
-              <select
-                value={locationId}
-                disabled={working}
-                onChange={(event) => setLocationId(event.target.value)}
-              >
-                {locations.length === 0 && <option value="">No live locations</option>}
-                {locations.map((location) => (
-                  <option key={location.id} value={location.id}>
-                    {location.name}
-                  </option>
-                ))}
-              </select>
-            </label>
+            <strong>{locationName}</strong><time>{date}</time>
+            <span>{mode==="READ_ONLY"?"Read only":"Calendar"}</span>
           </div>
 
           <div className={styles.providerSection}>
@@ -990,10 +1065,12 @@ export function ScheduleAssistant({ onScheduleChanged }: ScheduleAssistantProps)
             </div>
           )}
 
-          <div className={styles.messages} aria-live="polite">
+          <div ref={log} className={styles.messages} aria-live="polite">
             {messages.length === 0 ? (
               <div className={styles.emptyState}>
-                {provider === "native" ? "Free AI" : "Paid AI"} is ready. Ask a question or request a change in normal language. You can create or update staff, clients, teams, templates, attendance, events, rules, and supervision through conversation. The assistant resolves the exact date before acting and asks for clarification instead of guessing.
+                <strong>What should we schedule?</strong>
+                <p>AI Generate compares three plans for the selected day. Review coverage and breaks before applying one.</p>
+                {["Who is on break at noon?", "Show coverage gaps", "Which staff are available at 2 PM?"].map(question=><button className={styles.example} key={question} type="button" onClick={()=>setInput(question)}>{question}</button>)}
               </div>
             ) : (
               messages.map((message) => (
@@ -1006,6 +1083,7 @@ export function ScheduleAssistant({ onScheduleChanged }: ScheduleAssistantProps)
                   </span>
                   <div className={styles.messageText}>
                     {renderMessageMarkdown(message.text)}
+                    {message.card&&<CalendarResult card={message.card} active={!working&&message.card===lastCard&&date===message.card.date&&locationId===message.card.locationId} onApply={()=>void calendarAction("apply",message.card)}/>}
                   </div>
                   {message.attachments && message.attachments.length > 0 && (
                     <div className={styles.messageAttachments}>
@@ -1087,8 +1165,8 @@ export function ScheduleAssistant({ onScheduleChanged }: ScheduleAssistantProps)
             )}
             {working && (
               <div className={styles.thinking}>
-                {provider === "native"
-                  ? "Free AI is working through the scheduler…"
+                {busyCalendar.current ? "Checking assignments, breaks and coverage…" : provider === "native"
+                  ? "Checking the scheduler…"
                   : "Paid AI is using high reasoning on the scheduler context…"}
               </div>
             )}
@@ -1096,22 +1174,9 @@ export function ScheduleAssistant({ onScheduleChanged }: ScheduleAssistantProps)
 
           <form className={styles.composer} onSubmit={(event) => void askScheduler(event)}>
             <div className={styles.quickActions}>
-              <button
-                type="button"
-                className={styles.generateDayButton}
-                disabled={working || !locationId}
-                onClick={() => {
-                  const requestContext = getRequestContext();
-                  void askScheduler(
-                    undefined,
-                    `Generate the schedule for the selected date ${requestContext.date} at ${requestContext.locationName}. Use the automatic scheduler and its saved templates, rules, staff/client availability, preferences, events, breaks, and call-outs. Then summarize coverage, remaining Unplaced assignments, uncovered time, and any warnings.`
-                  );
-                }}
-              >
-                <span aria-hidden="true">✦</span>
-                Generate selected day’s schedule
-              </button>
-              <small>Uses the calendar date selected above</small>
+              {(["preview","inspect","repair","week"] as const).map(action=>
+                <button type="button" key={action} className={styles.generateDayButton} disabled={working||!locationId||!!attachments.length}
+                  onClick={()=>void calendarAction(action)}>{{preview:"✦ AI Generate",inspect:"Review day",repair:"Repair",week:"Work week"}[action]}</button>)}
             </div>
             {attachments.length > 0 && (
               <div className={styles.attachmentTray}>

@@ -1,4 +1,4 @@
-import { coverageThenBreaks } from "@/features/scheduler/engine/coverageThenBreaks";
+import {comparePlans, fingerprint, planDetails} from "@/features/ai/calendarPlanner";
 import { NextResponse } from "next/server";
 import {
   forbiddenResponse,
@@ -32,6 +32,9 @@ import { connectToDatabase } from "@/lib/db";
 import { pinWorkbookTemplates } from "@/features/scheduler/engine/pinWorkbookTemplates";
 
 type GenerateRequest = {
+  assistant?: "preview"|"apply"|"inspect";
+  fingerprint?:string;
+  compareAlternatives?:boolean;
   locationId?: string;
   date?: string;
 };
@@ -89,6 +92,10 @@ export async function POST(request: Request) {
   if (!sessionHasAnyRole(auth.session, SCHEDULE_WRITE_ROLES)) return forbiddenResponse();
   try {
     const body = (await request.json()) as GenerateRequest;
+    if(body.assistant!==undefined && !["preview","apply","inspect"].includes(body.assistant))
+      return NextResponse.json({error:"Invalid calendar action."},{status:400});
+    const writesEnabled=process.env.SCHEDULER_AI_AUTONOMOUS_WRITES?.trim().toLowerCase()==="true";
+    if(body.assistant==="apply"&&!writesEnabled)return forbiddenResponse("Assistant writes are disabled.");
     const locationId = body.locationId?.trim();
     const date = body.date?.trim();
 
@@ -99,7 +106,7 @@ export async function POST(request: Request) {
       );
     }
 
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)||!Number.isFinite(Date.parse(date))||new Date(date).toISOString().slice(0,10)!==date) {
       return NextResponse.json(
         { error: "Date must use YYYY-MM-DD format." },
         { status: 400 }
@@ -175,11 +182,11 @@ export async function POST(request: Request) {
       const key = `${reference.staffId}|${reference.clientId ?? ""}|${reference.startTime}|${reference.assignmentType}`;
       return acceptedTemplateKeys.has(key);
     });
-    const {coverageResult,breakPlan} = coverageThenBreaks({
+    const {coverageResult,breakPlan,strategies} = comparePlans({
       ...schedulerInput,
       referenceAssignments: freshReferences,
       existingAssignments: protectedAssignments,
-    },dayData.extendedRules);
+    },dayData.extendedRules,body.compareAlternatives===true||body.assistant==="preview"||body.assistant==="apply");
     const enrichedAssignments = breakPlan.assignments;
     const finalCoverage = auditFinalCoverage(
       schedulerInput.clients,
@@ -193,6 +200,26 @@ export async function POST(request: Request) {
       breakPlan.reservedBreaks.length,
       dayData.extendedRules.slotLengthMinutes
     );
+    if(body.assistant){
+      const key=fingerprint(schedulerInput,enrichedAssignments);
+      if(body.assistant==="apply"){
+        if(!body.fingerprint || body.fingerprint!==key)
+          return NextResponse.json({error:"The calendar or proposed assignments changed. Generate a new preview before applying."},{status:409});
+      }else{
+        const inspect=body.assistant==="inspect";
+        const rows=inspect?schedulerInput.existingAssignments:enrichedAssignments;
+        const before=auditFinalCoverage(schedulerInput.clients,schedulerInput.existingAssignments,
+          coverageResult.metrics,dayData.extendedRules.slotLengthMinutes,[]);
+        const audit=inspect?before:finalCoverage;
+        return NextResponse.json({date,locationId,writesEnabled,fingerprint:inspect?null:key,
+          ...planDetails(schedulerInput,rows),strategies:inspect?[]:strategies,
+          before:before.metrics.uncoveredClientSlots,
+          required:audit.metrics.requiredClientSlots,covered:audit.metrics.coveredClientSlots,
+          missing:inspect?[]:breakPlan.unplacedBreakStaffIds.map(id=>schedulerInput.staff.find(p=>p.id===id)?.name||"Staff"),
+          gaps:audit.uncoveredRequirements.map(g=>g.startTime+" · "+g.clientCode+" · "+g.reason),
+          warnings:inspect?[]:coverageResult.warnings.map(w=>w.message)});
+      }
+    }
     const initialUncoveredKeys = new Set(
       coverageResult.uncoveredRequirements.map(
         (requirement) =>

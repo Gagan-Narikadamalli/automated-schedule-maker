@@ -323,13 +323,13 @@ export function createSchedulerWriteTools(context: SchedulerAiContext) {
             endDate,
           });
         }
-        return invokeJson(generateScheduleDay, "POST", { locationId, date });
+        return invokeJson(generateScheduleDay, "POST", { locationId, date, compareAlternatives:true });
       },
     }),
 
     repair_schedule: tool({
       description:
-        "Run the autonomous Minimal Fix for the selected date. Use for requests such as 'fix the schedule', 'cover the uncovered blocks', or 'make sure all clients are covered'. Existing Unplaced assignments are first priority, then other uncovered client requirements. It preserves working assignments when possible, but the user's Minimal Fix request authorizes the smallest necessary automatic relocation/override of existing schedule blocks, including protected/manual client blocks, and then it recalculates eligible staff breaks. It does not ask for a separate override confirmation. Hard eligibility/attendance/restriction constraints still apply. Staff call-out recording uses its own targeted repair path.",
+        "Run the autonomous Minimal Fix for the selected date. Use for requests such as 'fix the schedule', 'cover the uncovered blocks', or 'make sure all clients are covered'. Existing Unplaced assignments are first priority, then other uncovered client requirements. Preserve valid protected and manual blocks. Eligible relief may take an automatic client block so the original staff member can take a break. Report missed breaks and unresolved coverage. Hard eligibility/attendance/restriction constraints still apply. Staff call-out recording uses its own targeted repair path.",
       inputSchema: noInputSchema,
       execute: async () =>
         invokeJson(repairScheduleDay, "POST", {

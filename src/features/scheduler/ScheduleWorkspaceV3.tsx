@@ -337,7 +337,7 @@ function unplacedReasonLabel(record: UnplacedRecord): string {
   return "Needs scheduling";
 }
 
-export function ScheduleWorkspaceV3() {
+export function ScheduleWorkspaceV3({refreshKey=0,onGenerate}:{refreshKey?:number;onGenerate?:()=>void}) {
   const [locations, setLocations] = useState<LocationOption[]>([]);
   const [locationId, setLocationId] = useState("");
   const [selectedDate, setSelectedDate] = useState(getTodayForDateInput);
@@ -457,7 +457,7 @@ export function ScheduleWorkspaceV3() {
     setFullDayCallOutStaffIds([]);
     if (!locationId || !selectedDate) return;
     void loadSchedule(locationId, selectedDate);
-  }, [locationId, selectedDate]);
+  }, [locationId, selectedDate,refreshKey]);
 
   const [liveStatus,setLiveStatus]=useState("Checking attendance");
   useEffect(()=>{
@@ -1092,7 +1092,7 @@ export function ScheduleWorkspaceV3() {
         <div>
           <p className="page-eyebrow">SOS CLINIC SCHEDULING</p>
           <h1>Daily Schedule</h1>
-          <p className="page-subtitle">Excel-style 30-minute scheduling from 8:00 AM to 6:00 PM</p>
+          <p className="page-subtitle">Excel-style 30-minute scheduling from 8:00 AM to 8:00 PM</p>
         </div>
         <div className="schedule-context-controls">
           <label className="field-label">
@@ -1127,6 +1127,7 @@ export function ScheduleWorkspaceV3() {
         <div className="toolbar-group">
           <button type="button" className={`button ${manualMode ? "button-warning" : "button-secondary"}`} disabled={working || loading || staff.length === 0} onClick={toggleManualMode}>Manual Mode: {manualMode ? "On" : "Off"}</button>
           <button type="button" className="button button-secondary" disabled={working || loading || staff.length === 0} onClick={() => void requestGenerateWeek()}>Auto Generate Week</button>
+          {onGenerate&&<button type="button" className="button button-primary" disabled={working||loading||demoMode||!locationId} onClick={onGenerate}>✦ AI Generate</button>}
           <button type="button" className="button button-primary" disabled={working || loading || staff.length === 0} onClick={() => void requestAutoGenerate()}>{working ? "Working..." : "Auto Generate Day"}</button>
         </div>
       </section>

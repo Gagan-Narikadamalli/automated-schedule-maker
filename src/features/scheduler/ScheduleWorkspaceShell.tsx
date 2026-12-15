@@ -46,6 +46,7 @@ function setNativeInputValue(input: HTMLInputElement, value: string) {
 }
 
 export function ScheduleWorkspaceShell() {
+  const [previewRequest,setPreviewRequest]=useState(0);
   const [staffReloadKey, setStaffReloadKey] = useState(0);
   const [clientRefreshKey, setClientRefreshKey] = useState(0);
   const [view, setView] = useState<ScheduleView>("STAFF");
@@ -55,7 +56,7 @@ export function ScheduleWorkspaceShell() {
   const syncFromWorkspace = useCallback(() => {
     const next = readWorkspaceContext();
     if (!next) return;
-    setContext(next);
+    setContext(old=>old?.date===next.date&&old.locationId===next.locationId&&old.dateSelectionExplicit===next.dateSelectionExplicit?old:next);
     setActiveDate(next.date);
   }, []);
 
@@ -115,7 +116,7 @@ export function ScheduleWorkspaceShell() {
 
   function handleAiChanged(effectiveDate?: string) {
     if (effectiveDate) {
-      setActiveDate(effectiveDate);
+      selectDate(effectiveDate);
       setContext((current) =>
         current
           ? { ...current, date: effectiveDate, dateSelectionExplicit: true }
@@ -140,10 +141,10 @@ export function ScheduleWorkspaceShell() {
       />
 
       <div style={{ display: view === "STAFF" ? "block" : "none" }}>
-        <ScheduleWorkspaceV3 key={staffReloadKey} />
+        <ScheduleWorkspaceV3 refreshKey={staffReloadKey} onGenerate={()=>setPreviewRequest(n=>n+1)} />
       </div>
 
-      <ScheduleAssistant onScheduleChanged={handleAiChanged} />
+      <ScheduleAssistant context={context} previewRequest={previewRequest} onScheduleChanged={handleAiChanged} />
     </>
   );
 }
