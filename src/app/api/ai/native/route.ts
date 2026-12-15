@@ -1,3 +1,4 @@
+import { attendanceCommand } from "@/features/ai/liveAttendance";
 import { NextResponse } from "next/server";
 
 import {
@@ -190,6 +191,8 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: resolvedDate.error }, { status: 400 });
     }
 
+    const attendanceResponse=await attendanceCommand(message,locationId,selectedDate,writeToolsEnabled);
+    if(attendanceResponse)return attendanceResponse;
     const context: SchedulerAiContext = {
       locationId,
       locationName,

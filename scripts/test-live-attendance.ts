@@ -1,0 +1,11 @@
+import assert from "node:assert/strict";
+import {departure,signature} from "../src/features/attendance/live";
+assert.deepEqual(departure("Sam Jones left early at 1:45 pm"),{name:"Sam Jones",startTime:"13:30"});
+assert.equal(departure("Lee leaves at 12 pm")?.startTime,"12:00");
+assert.equal(departure("Lee will leave at 16:30")?.startTime,"16:30");
+for(const phrase of ["Who left early?","Sam left at 4","Sam left at 20:00","Lee left at 3:66 pm","Lee left at 1 pm?"])assert.equal(departure(phrase),null);
+const a={personId:"a",personType:"staff",mode:"OUT",startTime:"08:00",endTime:"17:00"};
+const b={...a,personId:"b"};
+assert.equal(signature([a,b]),signature([b,a]));
+assert.notEqual(signature([a]),signature([{...a,startTime:"09:00"}]));
+console.log("Live attendance checks passed");

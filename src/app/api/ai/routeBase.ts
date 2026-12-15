@@ -1,3 +1,4 @@
+import { attendanceCommand } from "@/features/ai/liveAttendance";
 import { ToolLoopAgent, generateText, stepCountIs } from "ai";
 import { openai } from "@ai-sdk/openai";
 import { NextResponse } from "next/server";
@@ -530,22 +531,9 @@ export async function POST(request: Request) {
       return forbiddenResponse("You do not have access to this scheduler location.");
     }
 
-    if (!process.env.OPENAI_API_KEY?.trim()) {
-      return NextResponse.json(
-        { error: "Paid AI is not connected: the OPENAI_API_KEY environment variable is missing from this deployment." },
-        { status: 503 }
-      );
-    }
-
-    const aiProvider = "openai" as const;
-    const thinkingLevel = "high" as const;
-    // Use the OpenAI API directly so OPENAI_API_KEY is the credential that
-    // authenticates Paid AI. Keep the working GPT-6.1 Sol model and Responses
-    // API tool calling; never route this request through AI Gateway.
     const configuredModel =
       process.env.SCHEDULER_AI_PAID_MODEL?.trim() ||
       DEFAULT_SCHEDULER_AI_PAID_MODEL;
-    const model = openai.responses(configuredModel.replace(/^openai\//, ""));
     const autonomousWrites =
       process.env.SCHEDULER_AI_AUTONOMOUS_WRITES?.trim().toLowerCase() === "true";
     const writeToolsEnabled = autonomousWrites && !attachmentPreviewOnly;
@@ -563,6 +551,21 @@ export async function POST(request: Request) {
         { status: 400 }
       );
     }
+    const attendanceResponse=!attachmentPreviewOnly && await attendanceCommand(message,locationId,selectedDate,writeToolsEnabled);
+    if(attendanceResponse)return attendanceResponse;
+    if (!process.env.OPENAI_API_KEY?.trim()) {
+      return NextResponse.json(
+        { error: "Paid AI is not connected: the OPENAI_API_KEY environment variable is missing from this deployment." },
+        { status: 503 }
+      );
+    }
+
+    const aiProvider = "openai" as const;
+    const thinkingLevel = "high" as const;
+    // Use the OpenAI API directly so OPENAI_API_KEY is the credential that
+    // authenticates Paid AI. Keep the working GPT-6.1 Sol model and Responses
+    // API tool calling; never route this request through AI Gateway.
+    const model = openai.responses(configuredModel.replace(/^openai\//, ""));
     const context: SchedulerAiContext = {
       locationId,
       locationName,

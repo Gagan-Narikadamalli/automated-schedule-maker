@@ -5,11 +5,11 @@ import { POST as copyScheduleDay } from "@/app/api/schedule/copy/route";
 import { POST as generateScheduleDay } from "@/app/api/schedule/generate/route";
 import { POST as generateScheduleRange } from "@/app/api/schedule/generate-range/route";
 import { POST as repairScheduleDay } from "@/app/api/schedule/repair/route";
-import { POST as saveCallOut } from "@/app/api/call-outs/route";
+import { updateAbsence } from "./liveAttendance";
 import { PATCH as resolveUnplacedAssignment, POST as createUnplacedAssignment } from "@/app/api/unplaced/route";
-import { writeAuditLog } from "@/lib/api/audit";
+
 import { connectToDatabase } from "@/lib/db";
-import { CallOut } from "@/models/CallOut";
+
 import { Client } from "@/models/Client";
 import { ScheduleAssignment } from "@/models/ScheduleAssignment";
 import { Staff } from "@/models/Staff";
@@ -307,7 +307,7 @@ export const SCHEDULER_WRITE_TOOL_NAMES = new Set([
 ]);
 
 export function createSchedulerWriteTools(context: SchedulerAiContext) {
-  const { locationId, date, userId } = context;
+  const { locationId, date } = context;
 
   return {
     generate_schedule: tool({
@@ -357,74 +357,16 @@ export function createSchedulerWriteTools(context: SchedulerAiContext) {
 
     record_call_out: tool({
       description:
-        "Add/update or remove a staff call-out for the selected date. Adding a call-out automatically runs targeted repair. Removing a call-out regenerates the selected day so coverage can be restored while preserving manual/locked cells.",
+        "Add/update or remove a staff call-out for the selected date. Adding a call-out automatically runs targeted repair. Removing a call-out repairs the selected day so coverage can be restored while preserving manual/locked cells.",
       inputSchema: callOutSchema,
-      execute: async ({ action, staff, startTime, endTime, reason, note }) => {
+      execute: async ({ action, staff, startTime, endTime }) => {
         const staffMember = await resolveStaff(locationId, staff);
         const staffId = String(staffMember._id);
         const staffName = String(staffMember.fullName ?? staff);
 
-        if (action === "ADD") {
-          const saved = await invokeJson(saveCallOut, "POST", {
-            locationId,
-            staffId,
-            date,
-            startTime: startTime || "08:00",
-            endTime: endTime || "20:00",
-            reason: reason?.trim() || "Call out",
-            note: note?.trim() || "Recorded by Scheduler AI",
-          });
-          if (!saved.ok) return saved;
-          const repair = await invokeJson(repairScheduleDay, "POST", {
-            locationId,
-            date,
-          });
-          return {
-            ok: repair.ok,
-            action: "ADD",
-            staffId,
-            staffName,
-            callOut: saved.callOut ?? null,
-            repair,
-          };
-        }
-
-        await connectToDatabase();
-        const existing = await CallOut.findOne({ locationId, date, staffId }).lean();
-        if (!existing) {
-          return {
-            ok: true,
-            action: "REMOVE",
-            staffId,
-            staffName,
-            removed: false,
-            message: "No saved call-out existed for this staff member on the selected date.",
-          };
-        }
-
-        await CallOut.deleteMany({ locationId, date, staffId });
-        await writeAuditLog({
-          locationId,
-          userId,
-          action: "DELETE",
-          entityType: "CALL_OUT",
-          entityId: String((existing as JsonRecord)._id),
-          summary: `Scheduler AI removed the call-out for ${staffName} on ${date}.`,
-          before: existing as unknown as JsonRecord,
-          after: null,
-        });
-        const regenerated = await invokeJson(generateScheduleDay, "POST", {
-          locationId,
-          date,
-        });
-        return {
-          ok: regenerated.ok,
-          action: "REMOVE",
-          staffId,
-          staffName,
-          removed: true,
-          regenerated,
-        };
+        const saved=await updateAbsence(locationId,date,staffId,action==="ADD"?startTime||"08:00":null,
+          endTime||"20:00");
+        return {...saved,action,staffId,staffName};
       },
     }),
 

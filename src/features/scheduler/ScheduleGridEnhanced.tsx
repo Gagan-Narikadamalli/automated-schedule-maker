@@ -158,6 +158,7 @@ export function ScheduleGridEnhanced({
     anchor: { row: 0, column: 0 },
     focus: { row: 0, column: 0 },
   });
+  const [inspected,setInspected]=useState(0);
   const [editingCell, setEditingCell] = useState<CellPosition | null>(null);
   const [draggedCell, setDraggedCell] = useState<CellPosition | null>(null);
   const [draggedCells, setDraggedCells] = useState<CellPosition[]>([]);
@@ -1614,6 +1615,23 @@ export function ScheduleGridEnhanced({
         </div>
       </div>
 
+      <details className="live-load">
+        <summary>Staff workload by half hour</summary>
+        <div className="load-series">
+          {grid.map((row,index)=>{
+            const cells=row.slice(0,staff.length);
+            const assigned=cells.filter(c=>c.assignmentType==="CLIENT_1_TO_1").length;
+            const breaks=cells.filter(c=>c.assignmentType.startsWith("BREAK")).length;
+            const label=DAILY_TIME_SLOTS[index].startTime+" · "+assigned+" assigned 1:1 · "+breaks+" on break";
+            return <button type="button" key={index} aria-label={label} aria-pressed={index===inspected}
+              onClick={()=>setInspected(index)} onFocus={()=>setInspected(index)} onMouseEnter={()=>setInspected(index)}>
+              <i style={{height:Math.max(3,assigned*62/Math.max(1,staff.length))}}/>
+              <span>{index%4===0?DAILY_TIME_SLOTS[index].startTime:""}</span>
+              {index===inspected&&<output>{label}</output>}
+            </button>;
+          })}
+        </div>
+      </details>
       <div
         ref={gridWrapperRef}
         className={`schedule-grid-wrapper ${styles.scrollWindow} ${moveSource || placementCell ? "schedule-grid-move-mode" : ""}`}

@@ -1,5 +1,6 @@
 "use client";
 
+import { signature } from "@/features/attendance/live";
 import { useEffect, useMemo, useState, type DragEvent } from "react";
 
 import { ManagementModal } from "@/components/ManagementModal";
@@ -455,6 +456,34 @@ export function ScheduleWorkspaceV3() {
     void loadSchedule(locationId, selectedDate);
   }, [locationId, selectedDate]);
 
+  const [liveStatus,setLiveStatus]=useState("Checking attendance");
+  useEffect(()=>{
+    if(!locationId||demoMode||loading||working||showCallOutPanel)return;
+    let stopped=false, pending=false;
+    async function check(){
+      if(document.hidden||pending)return;
+      pending=true;
+      try{
+        const res=await fetch("/api/attendance-overrides?"+new URLSearchParams({locationId,date:selectedDate}),{cache:"no-store"});
+        if(!res.ok)throw Error();
+        const {overrides}=await res.json();
+        if(stopped)return;
+        if(signature(overrides)!==signature(savedAttendance)){
+          if(document.querySelector("dialog[open], [role=dialog], input:focus, select:focus, textarea:focus")){
+            setLiveStatus("Attendance changed · finish editing to refresh");
+            return;
+          }
+          await loadSchedule(locationId,selectedDate);
+        }
+        if(!stopped)setLiveStatus("Attendance synced");
+      }catch{if(!stopped)setLiveStatus("Sync interrupted · retrying");}
+      finally{pending=false;}
+    }
+    const timer=setInterval(check,20000);
+    window.addEventListener("focus",check);
+    return ()=>{stopped=true;clearInterval(timer);window.removeEventListener("focus",check);};
+  },[locationId,selectedDate,savedAttendance,loading,working,showCallOutPanel,demoMode]);
+
   function loadDemoSchedule() {
     const nextGrid = createDemoGrid();
     setStaff(createDemoStaff());
@@ -758,19 +787,13 @@ export function ScheduleWorkspaceV3() {
       const response = await fetch("/api/attendance-overrides", {
         method: "PUT", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ locationId, date: selectedDate, personType: type,
-          overrides: attendance.filter((item) => item.personType === type) }),
+          previous:savedAttendance.filter(r=>r.personType===type), overrides: attendance.filter((item) => item.personType === type) }),
       });
-      const data = await readJson<{ error?: string }>(response);
-      if (!response.ok) throw new Error(data.error || "Attendance could not be saved.");
+      const data = await readJson<{error?:string;message:string}>(response);
+      if(!response.ok)throw Error(data.error||"Attendance could not be saved.");
       setShowCallOutPanel(false);
-      const generated = await fetch("/api/schedule/generate", {
-        method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ locationId, date: selectedDate }),
-      });
-      const result = await readJson<GenerateResponse>(generated);
       await loadSchedule();
-      setStatusMessage(generated.ok ? "Attendance saved and the day was regenerated using new availability."
-        : `Attendance saved, but schedule regeneration needs review: ${result.error || "Unknown error"}`);
+      setStatusMessage(data.message);
     } catch (error) {
       setStatusMessage(error instanceof Error ? error.message : "Saving attendance failed.");
     } finally { setWorking(false); }
@@ -1115,7 +1138,7 @@ export function ScheduleWorkspaceV3() {
         <section className="callout-panel">
           <div className="panel-heading-row">
             <div><h2>Attendance Changes for {selectedDate}</h2>
-              <p>Call In adds availability even without a regular shift. Call Out blocks the selected period. Whole day means 8 AM–5 PM.</p></div>
+              <p>Call In adds availability even without a regular shift. Call Out blocks the selected period. Whole day means 8 AM–8 PM.</p></div>
             <button className="button button-secondary" type="button" disabled={working} onClick={() => { setAttendance(savedAttendance); setShowCallOutPanel(false); }}>Close</button>
           </div>
           <div role="tablist" style={{ display: "flex", gap: 12, marginBottom: 16 }}>
@@ -1128,10 +1151,10 @@ export function ScheduleWorkspaceV3() {
               const row = attendance.find((item) => item.personType === type && item.personId === person.id);
               const update = (patch: { mode?: "IN" | "OUT"; startTime?: string; endTime?: string }) => setAttendance((current) => {
                 const other = current.filter((item) => !(item.personType === type && item.personId === person.id));
-                const updated: (typeof attendance)[number] = { personId: person.id, personType: type as "staff" | "client", mode: "OUT", startTime: "08:00", endTime: "17:00", ...row, ...patch };
+                const updated: (typeof attendance)[number] = { personId: person.id, personType: type as "staff" | "client", mode: "OUT", startTime: "08:00", endTime: "20:00", ...row, ...patch };
                 return [...other, updated];
               });
-              const allDay = row?.startTime === "08:00" && row.endTime === "17:00";
+              const allDay = row?.startTime === "08:00" && row.endTime === "20:00";
               return <div className="checkbox-card" key={person.id} style={{ display: "flex", flexDirection: "column", gap: 8, alignItems: "stretch", minWidth: 210 }}>
                 <strong>{person.name}</strong>
                 <select disabled={working} aria-label={`Attendance status for ${person.name}`} value={row?.mode ?? "NONE"}
@@ -1144,11 +1167,11 @@ export function ScheduleWorkspaceV3() {
                 </select>
                 {row && <>
                   <label><input type="checkbox" checked={allDay} disabled={working}
-                    onChange={(event) => update(event.target.checked ? { startTime: "08:00", endTime: "17:00" } : { startTime: "08:00", endTime: "12:00" })} /> Whole day (8 AM–5 PM)</label>
+                    onChange={(event) => update(event.target.checked ? { startTime: "08:00", endTime: "20:00" } : { startTime: "08:00", endTime: "12:00" })} /> Whole day (8 AM–8 PM)</label>
                   <div style={{ display: "flex", gap: 6 }}>
-                    <input type="time" min="08:00" max="16:30" step={1800} aria-label={`Start for ${person.name}`} disabled={working || allDay}
+                    <input type="time" min="08:00" max="19:30" step={1800} aria-label={`Start for ${person.name}`} disabled={working || allDay}
                       value={row.startTime} style={{ width: "50%", minWidth: 0 }} onChange={(event) => update({ startTime: event.target.value })} />
-                    <input type="time" min="08:30" max="17:00" step={1800} aria-label={`End for ${person.name}`} disabled={working || allDay}
+                    <input type="time" min="08:30" max="20:00" step={1800} aria-label={`End for ${person.name}`} disabled={working || allDay}
                       value={row.endTime} style={{ width: "50%", minWidth: 0 }} onChange={(event) => update({ endTime: event.target.value })} />
                   </div>
                 </>}
@@ -1230,7 +1253,8 @@ export function ScheduleWorkspaceV3() {
             {fullDayCallOutStaffIds.length === 1 ? "" : "s"} hidden
           </span>
         )}
-        <span>{statusMessage}</span>
+        {!demoMode && <span style={{background:"#e0f5f2",color:"#14534e",borderRadius:20,padding:"6px 12px",fontWeight:600}}>{liveStatus}</span>}
+        <span role="status">{statusMessage}</span>
       </section>
 
       <div className="schedule-layout">
