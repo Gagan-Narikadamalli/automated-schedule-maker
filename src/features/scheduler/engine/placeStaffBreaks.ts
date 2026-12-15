@@ -28,6 +28,7 @@ type PlaceStaffBreaksInput = {
   rules: PostCoverageBreakRules;
   schedulerRules: SchedulerRules;
   allowProtectedRelief?: boolean;
+  repairOnly?: boolean;
 };
 
 export type PlaceStaffBreaksResult = {
@@ -273,7 +274,7 @@ function createBreakAssignment(
     startTime,
     assignmentType: "BREAK",
     source: "AUTO",
-    locked: true,
+    locked: false,
     note: `Automatically reserved staff break.${eventNote}`,
   };
 }
@@ -499,6 +500,7 @@ function findReliefSwap(
       ({ assignment }) =>
         assignment.staffId === staffMember.id &&
         assignment.assignmentType === "CLIENT_1_TO_1" &&
+        !assignment.id.startsWith("relief-") &&
         (allowProtectedAssignments ||
           (assignment.source === "AUTO" && !assignment.locked)) &&
         Boolean(assignment.clientId) &&
@@ -578,7 +580,8 @@ function findReliefSwap(
       .filter(
         (candidate) =>
           candidate.id !== staffMember.id &&
-          !callOutStaffIds.has(candidate.id)
+          !callOutStaffIds.has(candidate.id) &&
+          !assignments.some(a=>a.staffId===candidate.id && a.startTime===assignment.startTime)
       )
       .map((candidate) => {
         const check = canAssignStaffToClient({
@@ -916,6 +919,7 @@ export function placeStaffBreaksAfterCoverage({
   rules,
   schedulerRules,
   allowProtectedRelief = false,
+  repairOnly = false,
 }: PlaceStaffBreaksInput): PlaceStaffBreaksResult {
   if (
     rules.breakSchedulingEnabled === false ||
@@ -1000,12 +1004,8 @@ export function placeStaffBreaksAfterCoverage({
     }
 
     // Multi-block breaks must be placed as one contiguous free window.
-    // Only BT/RBT lunch may use a relief swap: non-BT staff are deliberately
-    // retained as coverage during the BT lunch window.
-    if (
-      rules.defaultBreakMinutes !== rules.slotLengthMinutes ||
-      !isBtStaff
-    ) {
+    // BT/RBT staff run first. Remaining staff may use eligible relief too.
+    if (rules.defaultBreakMinutes !== rules.slotLengthMinutes) {
       unplacedBreakStaffIds.push(staffMember.id);
       continue;
     }
@@ -1032,6 +1032,9 @@ export function placeStaffBreaksAfterCoverage({
 
     unplacedBreakStaffIds.push(staffMember.id);
   }
+
+  if(repairOnly)return {assignments,reservedBreaks,reliefSwapCount,unplacedBreakStaffIds,
+    humanStyleBlockSwapCount:0,humanStylePenaltyBefore:0,humanStylePenaltyAfter:0};
 
   // Break placement can occasionally create a one- or two-block island in a
   // client's day. After every required break is secured, collapse those small

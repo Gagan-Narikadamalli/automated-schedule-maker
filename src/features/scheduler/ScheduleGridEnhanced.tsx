@@ -36,6 +36,7 @@ export type ScheduleGridMutation = {
 };
 
 type ScheduleGridProps = {
+  events?: Array<{clientId:string;clientCode:string;startTime:string;eventType:string}>;
   staff: StaffColumn[];
   initialGrid: DemoGridCell[][];
   manualMode: boolean;
@@ -146,6 +147,7 @@ export function ScheduleGridEnhanced({
   initialGrid,
   manualMode,
   clients = [],
+  events = [],
   placementCell = null,
   onPlacementComplete,
   onConflict,
@@ -1532,6 +1534,22 @@ export function ScheduleGridEnhanced({
     await scheduleArea.requestFullscreen?.();
   }
 
+  const dailyEvents = useMemo(()=>DAILY_TIME_SLOTS.flatMap(({startTime},row)=>{
+    const naps=new Map(events.filter(e=>e.eventType==="NAP"&&e.startTime===startTime).map(e=>[e.clientId,e.clientCode]));
+    const breaks:string[]=[];
+    staff.forEach((member,column)=>{
+      const cell=grid[row]?.[column];
+      if(!cell)return;
+      if(cell.assignmentType==="BREAK_NAP"||cell.assignmentType==="NAP"){
+        if(cell.clientId)naps.set(cell.clientId,cell.clientCode||naps.get(cell.clientId)||"Client");
+      }
+      if(cell.assignmentType.startsWith("BREAK")){
+        const label=cell.assignmentType==="BREAK_NAP"?"nap":cell.assignmentType==="BREAK_SPEECH"?"speech":"";
+        breaks.push(member.name+(label?" · "+label+" "+(cell.clientCode??""):""));
+      }
+    });
+    return naps.size||breaks.length?[{startTime,breaks,naps:[...naps.values()]}]:[];
+  }),[staff,events,grid]);
   const breakPreset = SCHEDULE_PRESETS[0];
   const remainingPresets = SCHEDULE_PRESETS.slice(1);
 
@@ -1615,6 +1633,16 @@ export function ScheduleGridEnhanced({
         </div>
       </div>
 
+      <section className="day-pauses" aria-label="Breaks and naps">
+        <strong>Breaks &amp; naps</strong>
+        {dailyEvents.length===0?<span>No breaks or naps scheduled</span>:dailyEvents.map(slot=>(
+          <div key={slot.startTime}>
+            <time>{slot.startTime}</time>
+            {slot.naps.length>0&&<span className="nap">Nap · {slot.naps.join(", ")}</span>}
+            {slot.breaks.length>0&&<span>Break · {slot.breaks.join(", ")}</span>}
+          </div>
+        ))}
+      </section>
       <details className="live-load">
         <summary>Staff workload by half hour</summary>
         <div className="load-series">

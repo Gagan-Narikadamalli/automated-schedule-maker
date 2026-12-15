@@ -379,3 +379,12 @@ body {
 .load-series span,.load-series output {position:absolute;bottom:32px;font-size:.8rem}
 .load-series output {bottom:0;left:0;font-size:.95rem}
 @media print{.live-load{display:none}}
+
+.day-pauses{display:flex;gap:10px;padding:10px 2px;overflow-x:auto;align-items:center;font-size:.9rem;color:#183b52;max-width:100%}
+.day-pauses>strong{min-width:88px;max-width:100px;line-height:1.25}
+.day-pauses>div{display:grid;gap:4px;flex-shrink:0;max-width:290px;border-left:2px solid #cbdbe5;padding-left:10px}
+.day-pauses time{font-weight:700;font-variant-numeric:tabular-nums}
+.day-pauses>div span{padding:4px 8px;background:#fff1cc;color:#664009;border-radius:6px;white-space:normal}
+.day-pauses>div .nap{background:#eee8ff;color:#523583}
+.schedule-grid td:is(.schedule-cell-break-nap,.schedule-cell-break-speech,.schedule-cell-nap){white-space:normal!important;overflow-wrap:anywhere;line-height:1.25;height:auto;min-width:105px}
+@media print{.day-pauses{flex-wrap:wrap;overflow:visible}}

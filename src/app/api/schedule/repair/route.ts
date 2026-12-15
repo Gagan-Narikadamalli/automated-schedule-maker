@@ -1,9 +1,9 @@
+import { coverageThenBreaks } from "@/features/scheduler/engine/coverageThenBreaks";
 import { Types } from "mongoose";
 import { NextResponse } from "next/server";
 
 import { auditFinalCoverage } from "@/features/scheduler/engine/auditFinalCoverage";
 import { getEndTimeForSlot } from "@/features/scheduler/engine/dateUtils";
-import { repairCoverageMinimally } from "@/features/scheduler/engine/generateSchedule";
 import type { SchedulerAssignment } from "@/features/scheduler/engine/types";
 import { applyFixedNapSessions } from "@/features/scheduler/server/applyFixedNapSessions";
 import { applyHistoricalTraining } from "@/features/scheduler/server/applyHistoricalTraining";
@@ -149,7 +149,8 @@ export async function POST(request: Request) {
           assignmentOverlapsCallOut(assignment, callOuts)) return true;
       if (assignment.assignmentType === "CLIENT_1_TO_1") {
         const client = assignment.clientId ? clientsById.get(assignment.clientId) : null;
-        return !client || !client.requiredSlots.includes(assignment.startTime) ||
+        const convertibleNap=assignment.source==="AUTO" && !assignment.locked && client?.napSlots.includes(assignment.startTime);
+        return !client || (!client.requiredSlots.includes(assignment.startTime) && !convertibleNap) ||
           client.staffRelationships[assignment.staffId] === "HARD_RESTRICTION";
       }
       return false;
@@ -158,8 +159,7 @@ export async function POST(request: Request) {
     const schedulerInput = {
       ...originalSchedulerInput,
       existingAssignments: originalSchedulerInput.existingAssignments
-        .filter(item => !invalidIds.has(item.id))
-        .map(item => ({...item, locked:true})),
+        .filter(item => !invalidIds.has(item.id)),
     };
     const priorityUnplaced = (await UnplacedAssignment.find({
       locationId, date, status: "UNPLACED", clientId: { $ne: null },
@@ -170,16 +170,10 @@ export async function POST(request: Request) {
         clientId: record.clientId ? String(record.clientId) : "",
         startTime: String(record.originalStartTime ?? ""),
       }))
-      .filter(record => Boolean(record.clientId) && /^\\d{2}:\\d{2}$/.test(record.startTime));
+      .filter(record => Boolean(record.clientId) && /^\d{2}:\d{2}$/.test(record.startTime));
 
-    const coverageResult = repairCoverageMinimally(
-      schedulerInput,
-      priorityRequirements,
-      // Never move an existing valid template/manual cell to win a last
-      // assignment. Uncovered demand belongs in the manager tray.
-      {allowAutomaticOverrides:false, allowProtectedRelocation:false, allowBreakRelocation:false}
-    );
-    const result = coverageResult;
+    const {coverageResult,breakPlan}=coverageThenBreaks(schedulerInput,dayData.extendedRules,true,priorityRequirements);
+    const result={...coverageResult,assignments:breakPlan.assignments};
     const affectedSlots = invalidOriginals.map(item => ({staffId:item.staffId,startTime:item.startTime}));
 
     const originalAssignmentIds = new Set(
@@ -354,9 +348,9 @@ export async function POST(request: Request) {
         addedAssignmentCount: newAssignments.length,
         managerGapCount,
         automaticOverrideMode: repairMode === "COVERAGE",
-        reservedBreakCount: 0,
-        breakReliefSwapCount: 0,
-        unplacedBreakStaffIds: [],
+        reservedBreakCount: breakPlan.reservedBreaks.length,
+        breakReliefSwapCount: breakPlan.reliefSwapCount,
+        unplacedBreakStaffIds: breakPlan.unplacedBreakStaffIds,
         totalBreakCount,
         metrics: finalMetrics,
         uncoveredRequirements: finalCoverage.uncoveredRequirements,
@@ -383,9 +377,9 @@ export async function POST(request: Request) {
       addedAssignmentCount: newAssignments.length,
       managerGapCount,
       automaticOverrideMode: repairMode === "COVERAGE",
-      reservedBreakCount: 0,
-      breakReliefSwapCount: 0,
-      unplacedBreakStaffIds: [],
+      reservedBreakCount: breakPlan.reservedBreaks.length,
+      breakReliefSwapCount: breakPlan.reliefSwapCount,
+      unplacedBreakStaffIds: breakPlan.unplacedBreakStaffIds,
       totalBreakCount,
       fixedNapSessionsApplied: fixedNapApplication.sessionCount,
       fixedNapClientsApplied: fixedNapApplication.clientCount,

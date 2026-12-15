@@ -175,6 +175,7 @@ export async function PUT(request: Request) {
           const remaining=result.uncoveredRequirements.length;
           message="Attendance saved. Added "+result.addedAssignmentCount+" blocks. "+
             (remaining?remaining+" uncovered blocks need review.":"All required blocks covered.");
+          if(result.unplacedBreakStaffIds?.length)message+=" "+result.unplacedBreakStaffIds.length+" breaks need review.";
         }
       }catch{console.error("Attendance repair failed",date);}
     }

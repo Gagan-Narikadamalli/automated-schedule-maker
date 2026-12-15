@@ -1,3 +1,4 @@
+import { coverageThenBreaks } from "@/features/scheduler/engine/coverageThenBreaks";
 import { NextResponse } from "next/server";
 import {
   forbiddenResponse,
@@ -7,10 +8,7 @@ import {
 
 
 import { auditFinalCoverage } from "@/features/scheduler/engine/auditFinalCoverage";
-import { generateSchedule } from "@/features/scheduler/engine/generateSchedule";
-import { placeStaffBreaksAfterCoverage } from "@/features/scheduler/engine/placeStaffBreaks";
 import { calculateSchedulerReadiness } from "@/features/scheduler/engine/preflight";
-import { enrichBreakAssignmentsWithFixedEvents } from "@/features/scheduler/engine/reserveBreaks";
 import type {
   SchedulerAssignment,
   SchedulerStaff,
@@ -108,29 +106,11 @@ export async function POST(request: Request) {
       shouldKeepExistingAssignment
     );
 
-    const coverageResult = generateSchedule({
+    const {coverageResult,breakPlan} = coverageThenBreaks({
       ...schedulerInput,
       existingAssignments: protectedAssignments,
-    });
-
-    const breakPlan = placeStaffBreaksAfterCoverage({
-      staff: schedulerInput.staff,
-      clients: schedulerInput.clients,
-      assignments: coverageResult.assignments,
-      referenceAssignments: schedulerInput.referenceAssignments,
-      callOutStaffIds: schedulerInput.callOutStaffIds,
-      rules: {
-        ...dayData.extendedRules,
-        historicalBreakPriority: schedulerInput.rules.historicalBreakPriority,
-      },
-      schedulerRules: schedulerInput.rules,
-    });
-
-    const proposedAssignments = enrichBreakAssignmentsWithFixedEvents(
-      breakPlan.assignments,
-      schedulerInput.clients,
-      dayData.extendedRules.slotLengthMinutes
-    );
+    },dayData.extendedRules);
+    const proposedAssignments = breakPlan.assignments;
     const finalCoverage = auditFinalCoverage(
       schedulerInput.clients,
       proposedAssignments,

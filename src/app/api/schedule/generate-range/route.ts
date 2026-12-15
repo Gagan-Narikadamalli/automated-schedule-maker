@@ -1,10 +1,8 @@
+import { coverageThenBreaks } from "@/features/scheduler/engine/coverageThenBreaks";
 import { NextResponse } from "next/server";
 
 import { auditFinalCoverage } from "@/features/scheduler/engine/auditFinalCoverage";
 import { getEndTimeForSlot } from "@/features/scheduler/engine/dateUtils";
-import { generateSchedule } from "@/features/scheduler/engine/generateSchedule";
-import { placeStaffBreaksAfterCoverage } from "@/features/scheduler/engine/placeStaffBreaks";
-import { enrichBreakAssignmentsWithFixedEvents } from "@/features/scheduler/engine/reserveBreaks";
 import type { SchedulerResult } from "@/features/scheduler/engine/types";
 import { applyFixedNapSessions } from "@/features/scheduler/server/applyFixedNapSessions";
 import { applyHistoricalTraining } from "@/features/scheduler/server/applyHistoricalTraining";
@@ -183,30 +181,11 @@ export async function POST(request: Request) {
         shouldKeepExistingAssignment
       );
 
-      const coverageResult = generateSchedule({
+      const {coverageResult,breakPlan} = coverageThenBreaks({
         ...schedulerInput,
         existingAssignments: protectedAssignments,
-      });
-
-      const breakPlan = placeStaffBreaksAfterCoverage({
-        staff: schedulerInput.staff,
-        clients: schedulerInput.clients,
-        assignments: coverageResult.assignments,
-        referenceAssignments: schedulerInput.referenceAssignments,
-        callOutStaffIds: schedulerInput.callOutStaffIds,
-        rules: {
-          ...dayData.extendedRules,
-          historicalBreakPriority:
-            schedulerInput.rules.historicalBreakPriority,
-        },
-        schedulerRules: schedulerInput.rules,
-      });
-
-      const enrichedAssignments = enrichBreakAssignmentsWithFixedEvents(
-        breakPlan.assignments,
-        schedulerInput.clients,
-        dayData.extendedRules.slotLengthMinutes
-      );
+      },dayData.extendedRules);
+      const enrichedAssignments = breakPlan.assignments;
       const finalCoverage = auditFinalCoverage(
         schedulerInput.clients,
         enrichedAssignments,

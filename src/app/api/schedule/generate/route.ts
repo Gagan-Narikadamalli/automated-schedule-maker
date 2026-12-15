@@ -1,3 +1,4 @@
+import { coverageThenBreaks } from "@/features/scheduler/engine/coverageThenBreaks";
 import { NextResponse } from "next/server";
 import {
   forbiddenResponse,
@@ -10,8 +11,6 @@ import {
 
 import { auditFinalCoverage } from "@/features/scheduler/engine/auditFinalCoverage";
 import { getEndTimeForSlot } from "@/features/scheduler/engine/dateUtils";
-import { generateSchedule } from "@/features/scheduler/engine/generateSchedule";
-import { placeStaffBreaksAfterCoverage } from "@/features/scheduler/engine/placeStaffBreaks";
 import { calculateSchedulerReadiness } from "@/features/scheduler/engine/preflight";
 import type {
   SchedulerAssignment,
@@ -153,9 +152,7 @@ export async function POST(request: Request) {
     );
 
 
-    // Coverage is built first. Fixed nap and speech windows have already been
-    // removed from required client coverage, so those events cannot be pushed
-    // aside merely to create a staff break.
+    // The planner temporarily restores nap demand to identify the caregiver.
     // A fresh Auto Generate must not treat its own previously saved AUTO
     // assignments as historical preferences. Otherwise running it twice
     // reinforces the old arrangement instead of rebuilding from the selected
@@ -178,33 +175,11 @@ export async function POST(request: Request) {
       const key = `${reference.staffId}|${reference.clientId ?? ""}|${reference.startTime}|${reference.assignmentType}`;
       return acceptedTemplateKeys.has(key);
     });
-    const coverageResult = generateSchedule({
+    const {coverageResult,breakPlan} = coverageThenBreaks({
       ...schedulerInput,
       referenceAssignments: freshReferences,
       existingAssignments: protectedAssignments,
-    });
-
-    // Breaks are placed second. The planner first uses free nap/speech windows.
-    // If a break still cannot fit, it can move an AUTO client block to the best
-    // eligible relief technician and preserve 1:1 coverage while creating the
-    // original staff member's break.
-    const breakPlan = placeStaffBreaksAfterCoverage({
-      staff: schedulerInput.staff,
-      clients: schedulerInput.clients,
-      assignments: coverageResult.assignments,
-      referenceAssignments: freshReferences,
-      callOutStaffIds: schedulerInput.callOutStaffIds,
-      rules: {
-        ...dayData.extendedRules,
-        historicalBreakPriority:
-          schedulerInput.rules.historicalBreakPriority,
-      },
-      schedulerRules: schedulerInput.rules,
-    });
-
-    // Break records are generated from the selected date's live nap/speech
-    // windows and coverage plan. A template's old break label is only a
-    // preference and must not overwrite the newly validated assignment type.
+    },dayData.extendedRules);
     const enrichedAssignments = breakPlan.assignments;
     const finalCoverage = auditFinalCoverage(
       schedulerInput.clients,
@@ -348,8 +323,8 @@ export async function POST(request: Request) {
       completeCoverage,
       partialBuild,
       message: partialBuild
-        ? "The automatic scheduler built every assignment it could safely cover. Nap and speech events were protected first, then staff breaks were placed. Remaining client blocks were added to the manager Unplaced Assignments tray."
-        : "The automatic scheduler completed all required client coverage, protected nap and speech events first, and then placed staff breaks.",
+        ? "The automatic scheduler built every assignment it could safely cover. The scheduler matched nap breaks to caregivers and checked relief coverage. Remaining client blocks were added to the manager Unplaced Assignments tray."
+        : "All required client blocks are covered. The scheduler checked nap breaks and relief coverage.",
       readiness,
       metrics,
       warnings,

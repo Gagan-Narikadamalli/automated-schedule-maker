@@ -71,6 +71,7 @@ type ScheduleResponse = {
   rosterStaff?: Array<{ id: string; name: string }>;
   clients?: Array<{ id: string; code: string; name: string }>;
   assignments?: ScheduleAssignment[];
+  clientEvents?: Array<{clientId:string;clientCode:string;startTime:string;eventType:string}>;
   recentSavedScheduleDates?: string[];
   requiredClientSlots?: number;
   error?: string;
@@ -131,6 +132,7 @@ type GenerateRangeResponse = {
     skipped: boolean;
     metrics?: GenerateMetrics;
     warningCount?: number;
+    unplacedBreakStaffIds?:string[];
   }>;
   error?: string;
 };
@@ -248,7 +250,7 @@ function assignmentToGridCell(assignment: ScheduleAssignment): DemoGridCell {
     case "BREAK_NAP":
       return { ...common, text: clientCode ? `Break/Nap · ${clientCode}` : "Break/Nap", assignmentType: "BREAK_NAP", color: "#FFF3D6" };
     case "BREAK_SPEECH":
-      return { ...common, text: "Break/Speech", assignmentType: "BREAK_SPEECH", color: "#E4F1FA" };
+      return { ...common, text: clientCode ? `Break/Speech · ${clientCode}` : "Break/Speech", assignmentType: "BREAK_SPEECH", color: "#E4F1FA" };
     case "NAP":
       return { ...common, text: clientCode ? `${clientCode} Nap` : "Nap", assignmentType: "NAP", color: "#F4EFE3" };
     case "SPEECH":
@@ -340,6 +342,7 @@ export function ScheduleWorkspaceV3() {
   const [locationId, setLocationId] = useState("");
   const [selectedDate, setSelectedDate] = useState(getTodayForDateInput);
   const [staff, setStaff] = useState<ScheduleStaff[]>([]);
+  const [events,setEvents]=useState<NonNullable<ScheduleResponse["clientEvents"]>>([]);
   const [initialGrid, setInitialGrid] = useState<DemoGridCell[][]>([]);
   const [requiredClientSlots, setRequiredClientSlots] = useState(0);
   const [gridVersion, setGridVersion] = useState(0);
@@ -568,6 +571,7 @@ export function ScheduleWorkspaceV3() {
       setStaff(nextStaff);
       setRosterStaff(data.rosterStaff ?? []);
       setClients(data.clients ?? []);
+      setEvents(data.clientEvents??[]);
       setInitialGrid(buildGrid(nextStaff, nextAssignments));
       setRequiredClientSlots(data.requiredClientSlots ?? 0);
       setGridVersion((current) => current + 1);
@@ -938,6 +942,9 @@ export function ScheduleWorkspaceV3() {
         }
         return String(warning);
       });
+      for(const id of data.unplacedBreakStaffIds??[]){
+        warningTexts.push("Break still needed for "+(staff.find(person=>person.id===id)?.name??"an eligible staff member")+". No eligible opening or relief was found.");
+      }
       setSchedulerWarnings(warningTexts);
       setShowSchedulerWarnings(warningTexts.length > 0);
       const summary = data.regenerationSummary;
@@ -969,7 +976,8 @@ export function ScheduleWorkspaceV3() {
       if (!response.ok) throw new Error(data.error || "The work week could not be generated.");
       const generatedDays = data.results?.filter((result) => !result.skipped).length ?? 0;
       await loadSchedule();
-      setStatusMessage(`${generatedDays} work-day schedule(s) generated for ${startDate} through ${endDate}. Manual locked assignments were preserved.`);
+      const missing=(data.results??[]).filter(r=>r.unplacedBreakStaffIds?.length).map(r=>r.date+" ("+r.unplacedBreakStaffIds?.length+")");
+      setStatusMessage(`${generatedDays} work-day schedule(s) generated for ${startDate} through ${endDate}. Manual locked assignments were preserved. ${missing.length?"Missed breaks by day · "+missing.join(", "):""}`);
     } catch (error) {
       setStatusMessage(error instanceof Error ? error.message : "The work week could not be generated.");
     } finally {
@@ -1030,6 +1038,8 @@ export function ScheduleWorkspaceV3() {
       }
 
       await loadSchedule();
+      setSchedulerWarnings((data.unplacedBreakStaffIds??[]).map(id=>"Break still needed for "+(staff.find(person=>person.id===id)?.name??"an eligible staff member")));
+      setShowSchedulerWarnings(Boolean(data.unplacedBreakStaffIds?.length));
       const remaining = data.unplacedRemainingCount ?? 0;
       const missingBreaks = data.unplacedBreakStaffIds?.length ?? 0;
 
@@ -1284,6 +1294,7 @@ export function ScheduleWorkspaceV3() {
               staff={visibleStaff}
               clients={clients.map((client) => ({ id: client.id, code: client.code }))}
               initialGrid={visibleGrid}
+              events={events}
               manualMode={manualMode}
               placementCell={placementCell}
               onPlacementComplete={completePlacement}

@@ -567,3 +567,43 @@ function runBreakEligibilityRegressionScenarios() {
 }
 
 runBreakEligibilityRegressionScenarios();
+
+import {coverageThenBreaks} from "../src/features/scheduler/engine/coverageThenBreaks";
+function verifyCoverageOrder(){
+  const a=createStaff("a","Alex","BT"), b=createStaff("b","Blair","BT");
+  const c=createClient("c",{}),nap={...c,requiredSlots:[],napSlots:[SLOT]};
+  const config={breakWindowStart:"11:00",breakWindowEnd:"14:00",defaultBreakMinutes:30,breakEligibilityHours:0,slotLengthMinutes:30};
+  const base={staff:[a],clients:[nap],rules:SCHEDULER_RULES,existingAssignments:[],referenceAssignments:[],callOutStaffIds:[]};
+  const result=coverageThenBreaks(base,config).breakPlan;
+  assert.deepEqual(result.assignments.map(x=>[x.assignmentType,x.staffId,x.clientId,x.startTime,x.locked]),[["BREAK_NAP","a","c",SLOT,false]]);
+  const repeat=coverageThenBreaks({...base,existingAssignments:result.assignments},config,true).breakPlan;
+  assert.equal(repeat.assignments.length,1);
+  assert.equal(repeat.reservedBreaks.length,0);
+  const stale=coverageThenBreaks({...base,clients:[],existingAssignments:result.assignments},config,true).breakPlan;
+  assert.equal(stale.assignments[0].assignmentType,"BREAK");
+  assert.equal(stale.assignments[0].clientId,undefined);
+  const other=createClient("other",{});
+  const scarce=coverageThenBreaks({...base,clients:[nap,other]},config).breakPlan;
+  assert.equal(scarce.assignments.length,1);
+  assert.equal(scarce.assignments[0].clientId,"other");
+  assert.deepEqual(scarce.unplacedBreakStaffIds,["a"]);
+  const work:SchedulerAssignment={id:"original",staffId:"a",clientId:"c",startTime:SLOT,assignmentType:"CLIENT_1_TO_1",source:"AUTO",locked:false};
+  const busy={...base,staff:[a,b],clients:[c],existingAssignments:[work]};
+  const relief=coverageThenBreaks(busy,config,true).breakPlan;
+  assert.equal(relief.reliefSwapCount,1);
+  assert.ok(relief.assignments.some(x=>x.staffId==="b"&&x.clientId==="c"&&x.startTime===SLOT));
+  assert.ok(relief.assignments.some(x=>x.staffId==="a"&&x.assignmentType==="BREAK"&&!x.locked));
+  for(const input of [
+    {...busy,existingAssignments:[{...work,locked:true}]},
+    {...busy,clients:[createClient("c",{b:"HARD_RESTRICTION"})]},
+    {...busy,callOutStaffIds:["b"]},
+    {...busy,existingAssignments:[work,{...work,id:"busy",staffId:"b",clientId:undefined,assignmentType:"BREAK" as const}]}
+  ]){
+    const protectedPlan=coverageThenBreaks(input,config,true).breakPlan;
+    assert.equal(protectedPlan.reliefSwapCount,0);
+    assert.ok(protectedPlan.assignments.some(x=>x.id==="original"));
+    assert.ok(protectedPlan.unplacedBreakStaffIds.includes("a"));
+  }
+}
+verifyCoverageOrder();
+console.log("Coverage, same-time nap breaks, relief and shortage cases passed.");
