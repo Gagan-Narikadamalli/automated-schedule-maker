@@ -1,5 +1,5 @@
 import {generateSchedule, repairCoverageMinimally} from "./generateSchedule";
-import {placeStaffBreaksAfterCoverage, type PostCoverageBreakRules} from "./placeStaffBreaks";
+import {findFixedEventForStaffSlot,placeStaffBreaksAfterCoverage, type PostCoverageBreakRules} from "./placeStaffBreaks";
 import type {SchedulerInput, SchedulerAssignment} from "./types";
 
 const preserve = {allowAutomaticOverrides:false,allowProtectedRelocation:false,allowBreakRelocation:false};
@@ -45,6 +45,11 @@ export function coverageThenBreaks(input:SchedulerInput,rules:PostCoverageBreakR
        a.startTime<rules.breakWindowStart||a.startTime>rules.breakWindowEnd||
        !member.availableSlots.includes(a.startTime)||input.callOutStaffIds.includes(member.id)||
        assignments.some(b=>b.staffId===a.staffId&&(b.startTime===a.startTime||b.assignmentType.startsWith("BREAK"))))continue;
+    // Leave the break to the speech-first selector when a free speech
+    // opportunity exists for this same caregiver within the allowed window.
+    if(member.availableSlots.some(t=>t>=rules.breakWindowStart&&t<=rules.breakWindowEnd&&
+        !assignments.some(row=>row.staffId===member.id&&row.startTime===t)&&
+        findFixedEventForStaffSlot(member.id,t,assignments,input.clients,rules.slotLengthMinutes)?.assignmentType==="BREAK_SPEECH"))continue;
     const linked:SchedulerAssignment={...a,id:"nap-break-"+a.staffId+"-"+a.startTime,
       assignmentType:"BREAK_NAP",source:"AUTO",locked:false,note:"Break during assigned client's scheduled nap."};
     assignments.push(linked);

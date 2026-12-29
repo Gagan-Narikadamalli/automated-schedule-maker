@@ -1,3 +1,4 @@
+import {planQuality,compareQuality} from "../scheduler/engine/planQuality";
 import { createHash } from "node:crypto";
 import { coverageThenBreaks } from "../scheduler/engine/coverageThenBreaks";
 import type { PostCoverageBreakRules } from "../scheduler/engine/placeStaffBreaks";
@@ -46,8 +47,8 @@ export function comparePlans(input:SchedulerInput,settings:PostCoverageBreakRule
     const gaps=input.clients.reduce((n,c)=>n+c.requiredSlots.filter(t=>!covered.has(c.id+"|"+t)).length,0);
     const handoffs=planDetails(input,rows).handoffs;
     const missed=plan.breakPlan.unplacedBreakStaffIds.length;
-    return {label,plan,gaps,missed,handoffs};
+    return {label,plan,gaps,missed,handoffs,...planQuality(input,rows,settings)};
   });
-  trials.sort((a,b)=>a.gaps-b.gaps||a.missed-b.missed||a.handoffs-b.handoffs);
-  return {...trials[0].plan,strategies:trials.map(({label,gaps,missed,handoffs})=>({label,gaps,missed,handoffs}))};
+  trials.sort(compareQuality);
+  return {...trials[0].plan,strategies:trials.filter(t=>!t.violations.length).map(({label,gaps,missed,handoffs})=>({label,gaps,missed,handoffs}))};
 }

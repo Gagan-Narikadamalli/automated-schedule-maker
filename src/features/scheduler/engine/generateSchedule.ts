@@ -529,7 +529,7 @@ function explainUncoveredRequirement(
     return `All ${scheduledStaff.length} staff member(s) available at ${requirement.startTime} already have an assignment in that block.`;
   }
 
-  const eligibleFreeStaff = freeStaff.filter((staffMember) =>
+  const checks = freeStaff.map((staffMember) =>
     canAssignStaffToClient({
       staffMember,
       client: requirement.client,
@@ -538,11 +538,16 @@ function explainUncoveredRequirement(
       callOutStaffIds,
       rules: input.rules,
       allowSameDayPairRepeat: true,
-    }).allowed
+    })
   );
 
-  if (eligibleFreeStaff.length === 0) {
-    return `${freeStaff.length} staff member(s) are free at ${requirement.startTime}, but client/staff eligibility, service-location, hour-limit, rotation, or relationship rules prevent a valid assignment.`;
+  if (checks.every(result=>!result.allowed)) {
+    const reasons=new Map<string,number>();
+    for(const result of checks){
+      const reason=result.reason??"No eligible pairing.";
+      reasons.set(reason,(reasons.get(reason)??0)+1);
+    }
+    return [...reasons].map(([reason,count])=>count+" × "+reason).join(" ");
   }
 
   return `Staff capacity exists at ${requirement.startTime}, but no safe final placement remained after coverage and repair passes. Repair Schedule should retry this block before manager placement.`;

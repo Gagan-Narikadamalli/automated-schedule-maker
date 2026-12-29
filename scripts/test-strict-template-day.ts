@@ -27,3 +27,40 @@ assert(result.some(r=>r.staffId==="s0"&&r.clientId==="c0"&&r.startTime==="09:00"
 assert(result.some(r=>r.staffId==="s1"&&r.clientId==="c0"&&r.startTime==="09:30"));
 assert(!result.some(r=>r.staffId==="s2"&&r.clientId==="c0"&&r.startTime==="09:00"));
 console.log("Strict template and final plan validation passed.");
+
+import {otherWeekDates} from "../src/features/scheduler/server/buildDaySchedulerInput";
+import {coverageThenBreaks} from "../src/features/scheduler/engine/coverageThenBreaks";
+import {compareQuality,planQuality} from "../src/features/scheduler/engine/planQuality";
+import {canAssignStaffToClient} from "../src/features/scheduler/engine/constraints";
+assert.deepEqual(otherWeekDates("2026-12-31"),{$gte:"2026-12-28",$lt:"2027-01-04",$ne:"2026-12-31"});
+const afternoon=times.filter(t=>t>="12:30"&&t<"15:30");
+const thursday:SchedulerInput={...input,staff:input.staff.slice(0,2),clients:[{...input.clients[0],requiredSlots:afternoon}],referenceAssignments:afternoon.map(t=>ref("s0","c0",t))};
+const strict=planStrictTemplateDay(thursday,settings);
+assert.equal(strict.pinning.primaryCount,6);
+assert.equal(strict.breakPlan.assignments.filter(a=>a.staffId==="s0"&&a.clientId==="c0").length,6);
+const limited={...thursday,clients:[{...thursday.clients[0],maxConsecutiveBlocksWithSameStaff:2}]};
+assert(validateFinalPlan(limited,strict.breakPlan.assignments,settings).some(m=>m.includes("rotation")));
+for(const budget of [{maximumDailyHours:0.25},{maximumWeeklyHours:40,scheduledWeeklyClientHoursBeforeDate:39.75}]){
+ assert(!canAssignStaffToClient({staffMember:{...thursday.staff[0],...budget},client:thursday.clients[0],startTime:"12:30",assignments:[],callOutStaffIds:new Set(),rules}).allowed);
+}
+const eventInput:SchedulerInput={...thursday,staff:thursday.staff.slice(0,1),clients:[{...thursday.clients[0],requiredSlots:["11:30","12:30","13:30"],speechSlots:["12:00"],napSlots:["13:00"]}],referenceAssignments:[]};
+const events=coverageThenBreaks(eventInput,settings).breakPlan.assignments;
+assert.deepEqual(events.filter(a=>a.assignmentType.startsWith("BREAK")).map(a=>[a.assignmentType,a.startTime]),[["BREAK_SPEECH","12:00"]]);
+const valid={...planQuality(thursday,strict.breakPlan.assignments,settings),gaps:0,handoffs:0,missed:0};
+assert(compareQuality({...valid,gaps:1},{...valid,violations:["double booking"]})<0);
+assert(compareQuality(valid,{...valid,roles:[1,0,0,0,0],preference:10000})<0);
+const relief=["BT","INTERN","OFFICE_MANAGER","BCBA","DIRECTOR"] as const;
+for(let i=0;i<relief.length;i++){
+ const people=relief.slice(i).map(role=>({...input.staff[0],id:role,name:role,role,availableSlots:["09:00"]}));
+ const plan=planStrictTemplateDay({...tiny,referenceAssignments:[],staff:people.reverse(),clients:[{...tiny.clients[0],requiredSlots:["09:00"]}]},settings);
+ assert.equal(plan.breakPlan.assignments.find(a=>a.assignmentType==="CLIENT_1_TO_1")?.staffId,relief[i]);
+}
+const repairInput={...tiny,referenceAssignments:[],existingAssignments:tiny.referenceAssignments.slice(0,2).map(a=>({...a,source:"AUTO" as const}))};
+const repaired=coverageThenBreaks(repairInput,{...settings,breakEligibilityHours:20},true).breakPlan.assignments;
+const changes=repairInput.existingAssignments.filter(a=>!repaired.some(r=>r.id===a.id&&r.startTime===a.startTime&&r.staffId===a.staffId&&r.clientId===a.clientId)).length;
+assert.equal(changes,0);
+console.log("Thursday 6/6, speech priority, weekly limits, role escalation and repair passed", {changes});
+import {moveColumn} from "../src/features/scheduler/engine/columnOrder";
+const move=moveColumn(3,0,2);
+assert.deepEqual(move.apply(["a","b","c","scratch"]),["b","c","a","scratch"]);
+assert.deepEqual([0,1,2,3].map(move.index),[2,0,1,3]);

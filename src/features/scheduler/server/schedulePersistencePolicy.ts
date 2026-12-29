@@ -29,5 +29,6 @@ export function shouldKeepExistingAssignment(
 export const AUTO_REPLACEABLE_ASSIGNMENT_FILTER = {
   locked: { $ne: true },
   manuallyOverridden: { $ne: true },
+  assignmentType: { $nin: ["SPEECH","UNAVAILABLE"] },
   source: { $in: ["AUTO", "TEMPLATE", "COPIED"] },
 } as const;

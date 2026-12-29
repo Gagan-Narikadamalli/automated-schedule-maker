@@ -93,6 +93,21 @@ function getWeekStart(dateText: string): string {
   return formatLocalDate(date);
 }
 
+export function otherWeekDates(date:string){
+  const start=getWeekStart(date);
+  const end=new Date(start+"T12:00:00Z");
+  end.setUTCDate(end.getUTCDate()+7);
+  return {$gte:start,$lt:end.toISOString().slice(0,10),$ne:date};
+}
+
+// Range generation preloads attendance but must count replacements already
+// committed for earlier days and saved client hours later in the same week.
+export async function refreshWeeklyHours(locationId:string,date:string,input:SchedulerInput){
+  const rows=await ScheduleAssignment.find({locationId,date:otherWeekDates(date),assignmentType:"CLIENT_1_TO_1"}).select("staffId assignmentType").lean();
+  const hours=buildWeeklyClientHoursByStaff(rows as unknown as DatabaseRecord[],input.rules.slotLengthMinutes);
+  for(const staff of input.staff)staff.scheduledWeeklyClientHoursBeforeDate=hours.get(staff.id)??0;
+}
+
 function getPreviousSameWeekdayDates(
   dateText: string,
   count: number
@@ -905,7 +920,7 @@ export async function buildDaySchedulerInput(
   await connectToDatabase();
 
   const dayOfWeek = getDayKeys(date)[0] ?? "";
-  const weekStart = getWeekStart(date);
+
   const previousSameWeekdayDates = getPreviousSameWeekdayDates(
     date,
     8
@@ -960,10 +975,7 @@ export async function buildDaySchedulerInput(
       .lean(),
     ScheduleAssignment.find({
       locationId,
-      date: {
-        $gte: weekStart,
-        $lt: date,
-      },
+      date: otherWeekDates(date),
       assignmentType: "CLIENT_1_TO_1",
     }).lean(),
   ]);
@@ -1070,7 +1082,7 @@ export async function buildDaySchedulerInput(
     { templateId?: unknown } | null;
   const explicitTemplate = explicitChoice?.templateId
     ? await ScheduleTemplate.findOne({
-        _id: explicitChoice.templateId, locationId, active: true, learningOnly: { $ne: true },
+        _id: explicitChoice.templateId, locationId, dayOfWeek, active: true, learningOnly: { $ne: true },
       }).lean() as unknown as DatabaseRecord | null
     : null;
   // A saved sheet for the requested exact date outranks other workbook
@@ -1104,8 +1116,10 @@ export async function buildDaySchedulerInput(
     template.sourceType === "HISTORICAL_WORKBOOK" &&
     String(template.sourceDate ?? "") === priorWorkbookDate.toISOString().slice(0, 10)
   ) ?? null;
+  const secondaryTemplate=[configuredSecond,previousWeekWorkbookTemplate,...datedTemplates]
+    .find(t=>t&&t.assignments?.length&&String(t._id)!==String(primaryExactTemplate?._id));
   const orderedExactTemplates =
-    [primaryExactTemplate, configuredSecond ?? (previousWeekWorkbookTemplate !== primaryExactTemplate ? previousWeekWorkbookTemplate : null) ?? datedTemplates.find(t=>t!==primaryExactTemplate)]
+    [primaryExactTemplate,primaryExactTemplate ? secondaryTemplate : null]
       .filter((item): item is DatabaseRecord => Boolean(item))
       .filter((item,index,array)=>array.findIndex(candidate=>String(candidate._id)===String(item._id))===index);
   const templateReferences = orderedExactTemplates.flatMap((template,index) =>

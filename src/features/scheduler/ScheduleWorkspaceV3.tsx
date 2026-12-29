@@ -624,6 +624,27 @@ export function ScheduleWorkspaceV3({refreshKey=0,onGenerate}:{refreshKey?:numbe
     }
   }
 
+  async function clearSelectedDay(){
+    if(working||loading||demoMode||!sync.time)return;
+    const call=async(action:"preview"|"delete",revision?:string)=>{
+      const response=await fetch("/api/schedule/day",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({locationId,date:selectedDate,action,revision})});
+      const data=await readJson<{count:number;gaps:number;protectedCount:number;revision:string;error?:string}>(response);
+      if(!response.ok)throw Error(data.error||"Day could not be cleared.");
+      return data;
+    };
+    setWorking(true);
+    try{
+      const preview=await call("preview");
+      if(!preview.count&&!preview.gaps){setStatusMessage("There are no saved assignments or open items for this day.");return;}
+      if(!await confirmation.ask({eyebrow:"DELETE SCHEDULE",title:"Clear "+locationName+" on "+selectedDate+"?",
+        message:"Delete "+preview.count+" assignments, including "+preview.protectedCount+" manual or locked blocks, and close "+preview.gaps+" unplaced items? Attendance, appointments, templates and other days stay unchanged. Grid Undo cannot restore this day.",
+        confirmLabel:"Delete schedule",cancelLabel:"Cancel"}))return;
+      await call("delete",preview.revision);
+      window.dispatchEvent(new Event("sos:refresh"));
+    }catch(error){setStatusMessage(error instanceof Error?error.message:"Could not clear the selected day.");}
+    finally{setWorking(false);}
+  }
+
   function toggleManualMode() {
     setManualMode((current) => {
       const next = !current;
@@ -1138,6 +1159,7 @@ export function ScheduleWorkspaceV3({refreshKey=0,onGenerate}:{refreshKey?:numbe
             Minimal Fix
           </button>
           <button type="button" className="button button-secondary" disabled={working || loading} onClick={() => setShowCopyPanel((open) => !open)}>Copy Day</button>
+          <button type="button" className="button button-secondary" style={{color:"#983445"}} disabled={working||loading||demoMode||!sync.time} onClick={()=>void clearSelectedDay()}>{selectedDate===getTodayForDateInput()?"Delete today’s schedule":"Delete selected day"}</button>
         </div>
         <div className="toolbar-group">
           <button type="button" className={`button ${manualMode ? "button-warning" : "button-secondary"}`} disabled={working || loading || staff.length === 0} onClick={toggleManualMode}>Manual Mode: {manualMode ? "On" : "Off"}</button>
@@ -1307,6 +1329,7 @@ export function ScheduleWorkspaceV3({refreshKey=0,onGenerate}:{refreshKey?:numbe
               )}
               <ScheduleGridEnhanced
               key={`${locationId}-${selectedDate}-${gridVersion}-${fullDayCallOutStaffIds.join("-")}`}
+              orderKey={"sos-columns-"+locationId+"-"+selectedDate}
               staff={visibleStaff}
               clients={clients.map((client) => ({ id: client.id, code: client.code }))}
               initialGrid={visibleGrid}

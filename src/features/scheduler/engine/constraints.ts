@@ -382,7 +382,7 @@ export function canAssignStaffToClient({
 
   if (
     staffMember.maximumDailyHours !== undefined &&
-    assignedHours >= staffMember.maximumDailyHours
+    assignedHours + rules.slotLengthMinutes / 60 > staffMember.maximumDailyHours
   ) {
     return {
       allowed: false,

@@ -63,6 +63,7 @@ assert.equal(
 assert.deepEqual(AUTO_REPLACEABLE_ASSIGNMENT_FILTER, {
   locked: { $ne: true },
   manuallyOverridden: { $ne: true },
+  assignmentType: { $nin: ["SPEECH","UNAVAILABLE"] },
   source: { $in: ["AUTO", "TEMPLATE", "COPIED"] },
 });
 

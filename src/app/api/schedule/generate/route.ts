@@ -252,7 +252,7 @@ export async function POST(request: Request) {
     await connectToDatabase();
 
     const autoAssignments = enrichedAssignments.filter(
-      (assignment) => assignment.source === "AUTO" && !assignment.locked
+      (assignment) => assignment.source === "AUTO" && !assignment.locked && !shouldKeepExistingAssignment(assignment)
     );
     const generatedRecords = autoAssignments.map((assignment) => ({
       locationId,

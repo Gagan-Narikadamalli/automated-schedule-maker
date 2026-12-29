@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useRef, useCallback, useEffect, useMemo, useState } from "react";
 
 import { DAILY_TIME_SLOTS } from "./constants";
 import styles from "./SchedulerCalendarViews.module.css";
@@ -273,7 +273,10 @@ function ClientScheduleView({
   const [clientEvents, setClientEvents] = useState<ClientEvent[]>([]);
   const [unplaced, setUnplaced] = useState<UnplacedRecord[]>([]);
 
+  const requestNumber=useRef(0);
   const load = useCallback(async (silent = false) => {
+    const request=++requestNumber.current;
+    if(!silent){setAssignments([]);setClientEvents([]);setUnplaced([]);setStaff([]);}
     if (!locationId || !date || locationId.startsWith("demo-")) {
       setLoading(false);
       return;
@@ -287,6 +290,7 @@ function ClientScheduleView({
       ]);
       const scheduleData = (await scheduleResponse.json()) as ScheduleResponse;
       const unplacedData = (await unplacedResponse.json()) as UnplacedResponse;
+      if(request!==requestNumber.current)return;
       if (!scheduleResponse.ok) throw new Error(scheduleData.error || "Client schedule could not be loaded.");
       if (!unplacedResponse.ok) throw new Error(unplacedData.error || "Unplaced coverage could not be loaded.");
       setStaff(scheduleData.staff ?? []);
@@ -294,14 +298,16 @@ function ClientScheduleView({
       setClientEvents(scheduleData.clientEvents ?? []);
       setUnplaced(unplacedData.unplacedAssignments ?? []);
     } catch (loadError) {
+      if(request!==requestNumber.current)return;
       setError(loadError instanceof Error ? loadError.message : "Client schedule could not be loaded.");
     } finally {
-      if (!silent) setLoading(false);
+      if(request===requestNumber.current)setLoading(false);
     }
   }, [locationId, date]);
 
   useEffect(() => {
     void load(false);
+    return ()=>{requestNumber.current++;};
   }, [load, refreshKey]);
 
   useEffect(() => {

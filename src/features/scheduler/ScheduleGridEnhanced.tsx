@@ -21,6 +21,7 @@ import {
   type SchedulePreset,
 } from "./schedulePresets";
 import type { CellPosition, StaffColumn } from "./types";
+import {moveColumn} from "./engine/columnOrder";
 import { useSchedulerConfirm } from "./useSchedulerConfirm";
 
 export type ScheduleGridMutation = {
@@ -37,6 +38,7 @@ export type ScheduleGridMutation = {
 
 type ScheduleGridProps = {
   events?: Array<{clientId:string;clientCode:string;startTime:string;eventType:string}>;
+  orderKey?:string;
   staff: StaffColumn[];
   initialGrid: DemoGridCell[][];
   manualMode: boolean;
@@ -143,7 +145,7 @@ function isClientAssignment(cell: DemoGridCell): boolean {
 }
 
 export function ScheduleGridEnhanced({
-  staff,
+  staff:originalStaff,orderKey,
   initialGrid,
   manualMode,
   clients = [],
@@ -154,8 +156,20 @@ export function ScheduleGridEnhanced({
   onDisplacedAssignment,
   onMutations,
 }: ScheduleGridProps) {
+  const [initialOrder]=useState(()=>{
+    const indexes=originalStaff.map((_,i)=>i);
+    try{
+      const saved=orderKey?JSON.parse(sessionStorage.getItem(orderKey)||"[]"):[];
+      if(Array.isArray(saved)&&saved.length===indexes.length&&originalStaff.every(s=>saved.includes(s.id))){
+        return indexes.sort((a,b)=>saved.indexOf(originalStaff[a].id)-saved.indexOf(originalStaff[b].id));
+      }
+    }catch{/* Session storage can be unavailable. */}
+    return indexes;
+  });
+  const [staff,setStaff]=useState(()=>initialOrder.map(i=>originalStaff[i]));
+  const draggedHeader=useRef<number|null>(null);
   const columns = useMemo<GridColumn[]>(() => [...staff, ...SCRATCH_COLUMNS], [staff]);
-  const [grid, setGrid] = useState<DemoGridCell[][]>(() => addScratchColumns(initialGrid));
+  const [grid, setGrid] = useState<DemoGridCell[][]>(() => addScratchColumns(initialGrid.map(row=>initialOrder.map(i=>row[i]))));
   const [selection, setSelection] = useState<Selection>({
     anchor: { row: 0, column: 0 },
     focus: { row: 0, column: 0 },
@@ -180,6 +194,19 @@ export function ScheduleGridEnhanced({
 
   const normalizedSelection = useMemo(() => normalizeSelection(selection), [selection]);
   const selectedCell = grid[selection.focus.row]?.[selection.focus.column];
+
+  function reorder(from:number,to:number){
+    if(saving||placementCell||from===to||editingCell||napPicker)return;
+    const move=moveColumn(staff.length,from,to);
+    const next=move.apply(staff);
+    const history=(entries:HistoryEntry[])=>entries.map(entry=>({mutations:entry.mutations.map(m=>({...m,column:move.index(m.column)}))}));
+    setStaff(next);
+    setGrid(rows=>rows.map(row=>move.apply(row)));
+    setUndoStack(history);setRedoStack(history);
+    setMoveSource(null);setCutBuffer(null);setDraggedCells([]);setDraggedCell(null);setDragSelecting(false);
+    setSelection({anchor:{row:selection.focus.row,column:to},focus:{row:selection.focus.row,column:to}});
+    if(orderKey)try{sessionStorage.setItem(orderKey,JSON.stringify(next.map(s=>s.id)));}catch{/* In-memory order remains active. */}
+  }
 
   function focusGrid() {
     window.requestAnimationFrame(() => gridWrapperRef.current?.focus());
@@ -1678,10 +1705,15 @@ export function ScheduleGridEnhanced({
               <th className="schedule-time-column">Time</th>
               {columns.map((column, columnIndex) => (
                 <th
+                  draggable={!column.temporary&&!saving&&!placementCell&&!editingCell&&!napPicker}
+                  onDragStart={e=>{draggedHeader.current=columnIndex;e.dataTransfer.setData("application/x-sos-column",String(columnIndex));e.dataTransfer.effectAllowed="move";}}
+                  onDragOver={e=>{if(!column.temporary&&draggedHeader.current!==null)e.preventDefault();}}
+                  onDrop={e=>{if(!column.temporary&&draggedHeader.current!==null){e.preventDefault();reorder(draggedHeader.current,columnIndex);draggedHeader.current=null;}}}
+                  onDragEnd={()=>{draggedHeader.current=null;}}
                   data-live-person={column.temporary?undefined:column.id} data-live-name={column.name}
                   key={column.id}
                   className={`schedule-staff-heading ${column.temporary ? styles.scratchHeader : ""} ${column.onHold ? styles.heldStaffHeader : ""} ${columnIndex === staff.length ? styles.scratchDivider : ""}`}
-                  title={column.temporary ? "Temporary scratch space. Scratch cells are not saved to MongoDB." : column.onHold ? "This employee is on hold and excluded from working totals." : undefined}
+                  title={column.temporary ? "Temporary scratch space. Scratch cells are not saved to MongoDB." : column.onHold ? "This employee is on hold and excluded from working totals." : "Drag this heading to move the entire staff column."}
                   style={
                     column.temporary
                       ? undefined

@@ -118,24 +118,10 @@ function roleBreakOrder(role: StaffRole): number {
 }
 
 function reliefRolePriority(role: StaffRole): number {
-  switch (role) {
-    case "OFFICE_MANAGER":
-      return 0;
-    case "BCBA":
-      return 1;
-    case "INTERN":
-      return 2;
-    case "OTHER":
-      return 3;
-    case "BT":
-    case "RBT":
-      return 4;
-    default:
-      return 5;
-  }
+  return {BT:0,RBT:0,INTERN:1,OFFICE_MANAGER:2,BCBA:3,OTHER:4,DIRECTOR:5}[role];
 }
 
-function findFixedEventForStaffSlot(
+export function findFixedEventForStaffSlot(
   staffId: string,
   startTime: string,
   assignments: SchedulerAssignment[],
@@ -431,6 +417,9 @@ function findBestFreeBreaks(
       } => candidate !== null
     )
     .sort((left, right) => {
+      const priority=(items:typeof left.details)=>Math.min(...items.map(item=>item.fixedEvent?.priority??100));
+      const difference=priority(left.details)-priority(right.details);
+      if(difference)return difference;
       if (left.score !== right.score) {
         return left.score - right.score;
       }

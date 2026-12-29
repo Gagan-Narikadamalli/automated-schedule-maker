@@ -9,7 +9,7 @@ import type { SchedulerResult } from "@/features/scheduler/engine/types";
 import { applyFixedNapSessions } from "@/features/scheduler/server/applyFixedNapSessions";
 import { applyHistoricalTraining } from "@/features/scheduler/server/applyHistoricalTraining";
 import { applyLivingstonWorkbookTrial } from "@/features/scheduler/server/applyLivingstonWorkbookTrial";
-import { buildDaySchedulerInput } from "@/features/scheduler/server/buildDaySchedulerInput";
+import { buildDaySchedulerInput,refreshWeeklyHours } from "@/features/scheduler/server/buildDaySchedulerInput";
 import { persistScheduleReplacementSafely } from "@/features/scheduler/server/persistScheduleReplacementSafely";
 import {
   AUTO_REPLACEABLE_ASSIGNMENT_FILTER,
@@ -168,6 +168,7 @@ export async function POST(request: Request) {
       }
 
       const dayData = inputs.get(date)!;
+      await refreshWeeklyHours(locationId,date,dayData.input);
     if(dayData.calendarWarnings?.some(w=>w.includes("need a matching scheduler profile")))
       return NextResponse.json({error:"Active calendar rows need matching scheduling profiles before generation. Refresh and review calendar warnings."},{status:409});
       const fixedNapApplication = await applyFixedNapSessions(
@@ -214,7 +215,7 @@ export async function POST(request: Request) {
       );
 
       const autoAssignments = enrichedAssignments.filter(
-        (assignment) => assignment.source === "AUTO" && !assignment.locked
+        (assignment) => assignment.source === "AUTO" && !assignment.locked && !shouldKeepExistingAssignment(assignment)
       );
       const generatedRecords = autoAssignments.map((assignment) => ({
         locationId,
