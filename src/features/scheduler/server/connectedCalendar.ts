@@ -11,6 +11,7 @@ export type CalendarPerson = {
   firstName: string;
   lastName: string;
   category?: string;
+  active?: boolean;
   onHold: boolean;
   startDate?: string | null;
   endDate?: string | null;
@@ -93,12 +94,27 @@ export async function getCalendarSnapshot(
       new Set(data.people.map((p) => p.kind + p.id)).size !==
         data.people.length ||
       data.events.some(
-        (e) => !e.requestType || ((e.startTime || e.endTime) && !hasRange(e)),
+        (e) =>
+          !["employee", "client"].includes(e.kind) ||
+          !e.requestType ||
+          (e.personId &&
+            !data.people.some(
+              (p) => p.id === e.personId && p.kind === e.kind,
+            )) ||
+          ((e.startTime || e.endTime) && !hasRange(e)),
       ) ||
       typeof data.holiday !== "boolean" ||
       data.people.some(
         (p) =>
+          typeof p.id !== "string" ||
           !p.id ||
+          (p.active !== undefined && typeof p.active !== "boolean") ||
+          [p.startDate, p.endDate].some(
+            (d) =>
+              d != null &&
+              (!/^\d{4}-\d{2}-\d{2}$/.test(d) ||
+                new Date(d).toISOString().slice(0, 10) !== d),
+          ) ||
           typeof p.onHold !== "boolean" ||
           !p.firstName?.trim() ||
           !["employee", "client"].includes(p.kind) ||
@@ -156,19 +172,15 @@ export function calendarProfileOverlay(
         "Multiple scheduler profiles match one calendar row.",
       );
     mapped.add(person.id);
-    let slots =
-      snapshot.holiday ||
-      person.onHold ||
-      (person.startDate && person.startDate > date) ||
-      (person.endDate && person.endDate < date)
-        ? []
-        : [
-            ...new Set(
-              person.ranges.flatMap((r) =>
-                getSlotsInsideTimeRange(r.startTime, r.endTime),
-              ),
-            ),
-          ];
+    const eligible =
+      person.active !== false &&
+      !snapshot.holiday &&
+      !person.onHold &&
+      (!person.startDate || person.startDate <= date) &&
+      (!person.endDate || person.endDate >= date);
+    let ranges = eligible
+      ? person.ranges.map(({ startTime, endTime }) => ({ startTime, endTime }))
+      : [];
     const events = snapshot.events.filter(
       (e) =>
         e.kind === kind &&
@@ -178,114 +190,91 @@ export function calendarProfileOverlay(
             normalize(e.name) ===
               normalize(person.firstName + " " + person.lastName)),
     );
-    if (
-      !person.onHold &&
-      !snapshot.holiday &&
-      (!person.startDate || person.startDate <= date) &&
-      (!person.endDate || person.endDate >= date)
-    ) {
-      // Apply additions before removals. Absence wins if calendar requests conflict.
-      for (const event of events.filter((e) =>
-        ["in", "callin", "calledin", "additionalavailability"].includes(
-          normalize(e.requestType),
-        ),
-      )) {
-        if (!hasRange(event)) {
-          warnings.push("A call-in requires exact start and end times.");
-          continue;
-        }
-        slots = [
-          ...new Set([
-            ...slots,
-            ...getSlotsInsideTimeRange(event.startTime, event.endTime),
-          ]),
-        ];
+    if (eligible) {
+      const changes = events.filter(
+        (e) => normalize(e.requestType) === "schedulechange",
+      );
+      const additions = ["in", "callin", "calledin", "additionalavailability"];
+      const wholeDay = [
+        "out",
+        "calledout",
+        "sickleave",
+        "pto",
+        "nonptoout",
+        "vacation",
+        "callout",
+      ];
+      if (changes.length)
+        ranges = changes
+          .filter((event): event is CalendarEvent & CalendarRange =>
+            hasRange(event),
+          )
+          .map(({ startTime, endTime }) => ({ startTime, endTime }));
+      for (const event of events) {
+        if (additions.includes(normalize(event.requestType)) && hasRange(event))
+          ranges.push({ startTime: event.startTime, endTime: event.endTime });
       }
-      for (const event of events
-        .filter(
-          (e) =>
-            !["in", "callin", "calledin", "additionalavailability"].includes(
-              normalize(e.requestType),
-            ),
-        )
-        .sort(
-          (a, b) =>
-            Number(normalize(b.requestType) === "schedulechange") -
-            Number(normalize(a.requestType) === "schedulechange"),
-        )) {
+      // Combine adjacent availability before subtracting exact absences.
+      ranges = ranges
+        .sort((a, b) => a.startTime.localeCompare(b.startTime))
+        .reduce<CalendarRange[]>((out, r) => {
+          const prev = out[out.length - 1];
+          if (!prev || prev.endTime < r.startTime) out.push({ ...r });
+          else if (r.endTime > prev.endTime) prev.endTime = r.endTime;
+          return out;
+        }, []);
+      for (const event of events) {
         const type = normalize(event.requestType);
-        if (
-          [
-            "out",
-            "calledout",
-            "sickleave",
-            "pto",
-            "nonptoout",
-            "vacation",
-            "callout",
-          ].includes(type) &&
-          !hasRange(event)
-        ) {
-          slots = [];
-          continue;
-        }
-        if (
-          ![
-            "out",
-            "calledout",
-            "sickleave",
-            "pto",
-            "nonptoout",
-            "vacation",
-            "callout",
-            "12daypto",
-            "appointment",
-            "leavingearly",
-            "cominglate",
-            "schedulechange",
-          ].includes(type)
-        )
-          continue;
+        if (type === "other") continue;
         if (!hasRange(event)) {
-          warnings.push(
-            "An attendance change needs an exact time range; affected profile excluded for safety.",
-          );
-          slots = [];
+          if (!wholeDay.includes(type))
+            warnings.push(
+              profile.fullName +
+                " · " +
+                event.requestType +
+                " needs exact times in the calendar. Review before scheduling.",
+            );
+          if (!additions.includes(type)) ranges = [];
           continue;
         }
-        if (type === "schedulechange") {
-          slots = getSlotsInsideTimeRange(event.startTime, event.endTime);
-          continue;
-        }
-        slots = slots.filter(
-          (t) => !(t < event.endTime && getEndTimeForSlot(t) > event.startTime),
-        );
+        if (type === "schedulechange" || additions.includes(type)) continue;
+        ranges = ranges.flatMap((r) => {
+          if (event.endTime <= r.startTime || event.startTime >= r.endTime)
+            return [r];
+          const parts = [];
+          if (event.startTime > r.startTime)
+            parts.push({ ...r, endTime: event.startTime });
+          if (event.endTime < r.endTime)
+            parts.push({ ...r, startTime: event.endTime });
+          return parts;
+        });
       }
     }
-    if (
-      person.ranges.some(
-        (r) =>
-          (r.startTime.slice(3) !== "00" && r.startTime.slice(3) !== "30") ||
-          (r.endTime.slice(3) !== "00" && r.endTime.slice(3) !== "30"),
-      ) ||
-      events.some(
-        (e) =>
-          hasRange(e) &&
-          (!["00", "30"].includes(e.startTime.slice(3)) ||
-            !["00", "30"].includes(e.endTime.slice(3))),
-      )
-    )
+    const slots = ranges.flatMap((r) =>
+      getSlotsInsideTimeRange(r.startTime, r.endTime),
+    );
+    const partial: string[] = [];
+    for (const range of ranges) {
+      let cursor = range.startTime;
+      for (const t of getSlotsInsideTimeRange(range.startTime, range.endTime)) {
+        if (cursor < t) partial.push(cursor + "–" + t);
+        cursor = getEndTimeForSlot(t);
+      }
+      if (cursor < range.endTime) partial.push(cursor + "–" + range.endTime);
+    }
+    if (partial.length)
       warnings.push(
         profile.fullName +
-          " has partial grid slots (" +
-          [...person.ranges, ...events.filter(hasRange)]
-            .map((r) => r.startTime + "–" + r.endTime)
-            .join(", ") +
-          "). Check coverage outside complete 30-minute blocks.",
+          " · partial grid slots: " +
+          partial.join(", ") +
+          (kind === "client"
+            ? ". Arrange coverage for these minutes."
+            : ". Only complete blocks can be assigned."),
       );
     return {
       ...profile,
-      calendarEligible: !snapshot.holiday && !person.onHold,
+      calendarEligible: eligible,
+      calendarRanges: ranges,
       startDate: person.startDate || "1900-01-01",
       endDate: person.endDate ?? null,
       [kind === "employee" ? "shiftPatterns" : "attendancePatterns"]: slots
@@ -301,8 +290,11 @@ export function calendarProfileOverlay(
   const unmatched = people.filter(
     (p) =>
       !mapped.has(p.id) &&
+      !snapshot.holiday &&
+      p.active !== false &&
       !p.onHold &&
-      p.ranges.length &&
+      (p.ranges.length ||
+        snapshot.events.some((e) => e.kind === kind && e.personId === p.id)) &&
       (!p.startDate || p.startDate <= date) &&
       (!p.endDate || p.endDate >= date),
   );

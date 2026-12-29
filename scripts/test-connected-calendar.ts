@@ -170,3 +170,41 @@ for (const location of ["PARSIPPANY", "LIVINGSTON"])
       true,
     );
   }
+
+for (const location of ["PARSIPPANY", "LIVINGSTON"]) {
+  const day = { ...snapshot, location };
+  const employee = day.people[0];
+  const result = calendarProfileOverlay(day, [original], "employee");
+  assert.deepEqual(result.profiles[0].calendarRanges, [
+    { startTime: "09:15", endTime: "10:15" },
+    { startTime: "10:45", endTime: "12:00" },
+  ]);
+  assert.match(
+    result.warnings.join(" "),
+    /09:15–09:30, 10:00–10:15, 10:45–11:00/,
+  );
+  const inactive = calendarProfileOverlay(
+    { ...day, people: [{ ...employee, active: false }] },
+    [original],
+    "employee",
+  );
+  assert.equal(inactive.profiles[0].calendarEligible, false);
+  const joined = calendarProfileOverlay(
+    {
+      ...day,
+      events: [
+        {
+          ...day.events[0],
+          personId: "1",
+          requestType: "In",
+          startTime: "09:00",
+          endTime: "09:15",
+        },
+      ],
+    },
+    [original],
+    "employee",
+  );
+  assert.equal(joined.profiles[0].shiftPatterns[0].startTime, "09:00");
+  assert.equal(joined.warnings.length, 0);
+}

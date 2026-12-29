@@ -65,7 +65,7 @@ type UnplacedRecord = {
 };
 
 type ScheduleResponse = {
-  connected?:boolean;
+  connected?:boolean;importedHours?:string[];
   review?: import("./server/syncProfiles").Review[];
   calendarWarnings?:string[];
   locationId?: string;
@@ -160,10 +160,7 @@ type CopyDayResponse = {
   error?: string;
 };
 
-const DEMO_LOCATIONS: LocationOption[] = [
-  { id: "demo-livingston", name: "Livingston Demo", code: "LIVINGSTON_DEMO" },
-  { id: "demo-parsippany", name: "Parsippany Demo", code: "PARSIPPANY_DEMO" },
-];
+
 
 const ALL_DEMO_SLOTS = DAILY_TIME_SLOTS.map((slot) => slot.startTime);
 
@@ -344,7 +341,7 @@ function unplacedReasonLabel(record: UnplacedRecord): string {
 export function ScheduleWorkspaceV3({refreshKey=0,onGenerate}:{refreshKey?:number;onGenerate?:()=>void}) {
   const [locations, setLocations] = useState<LocationOption[]>([]);
   const latest=useRef(0);
-  const [sync,setSync]=useState<{time:string,connected:boolean,review:ScheduleResponse["review"]}>({time:"",connected:true,review:[]});
+  const [sync,setSync]=useState<{time:string,connected:boolean,importedHours?:string[],review:ScheduleResponse["review"]}>({time:"",connected:true,review:[]});
   async function updateAvailability(change:object){
     setWorking(true);
     try{
@@ -454,9 +451,8 @@ export function ScheduleWorkspaceV3({refreshKey=0,onGenerate}:{refreshKey?:numbe
         setLocationId(nextLocations.find((location) => location.id === requestedLocationId)?.id ?? nextLocations[0].id);
       } catch {
         if (cancelled) return;
-        setLocations(DEMO_LOCATIONS);
-        setLocationId(DEMO_LOCATIONS[0].id);
-        setStatusMessage("Preview mode is active because the live clinic database could not be loaded.");
+        setLocations([]);setLocationId("");setLoading(false);
+        setStatusMessage("Clinics could not be loaded. Reload the page to reconnect.");
       }
     }
     void loadLocations();
@@ -516,6 +512,7 @@ export function ScheduleWorkspaceV3({refreshKey=0,onGenerate}:{refreshKey?:numbe
   }
 
   async function loadUnplacedAssignments(requestedLocationId = locationId, requestedDate = selectedDate) {
+    const generation=latest.current;
     if (!requestedLocationId || requestedLocationId.startsWith("demo-")) return;
     try {
       const response = await fetch(
@@ -523,7 +520,8 @@ export function ScheduleWorkspaceV3({refreshKey=0,onGenerate}:{refreshKey?:numbe
         { cache: "no-store" }
       );
       const data = await readJson<UnplacedResponse>(response);
-      if (!response.ok) throw new Error(data.error || "Unplaced assignments could not be loaded.");
+      if(generation!==latest.current)return;
+    if (!response.ok) throw new Error(data.error || "Unplaced assignments could not be loaded.");
       setUnplacedAssignments(data.unplacedAssignments ?? []);
     } catch (error) {
       setStatusMessage(error instanceof Error ? error.message : "Unplaced assignments could not be loaded.");
@@ -531,6 +529,7 @@ export function ScheduleWorkspaceV3({refreshKey=0,onGenerate}:{refreshKey?:numbe
   }
 
   async function loadCallOuts(requestedLocationId = locationId, requestedDate = selectedDate, dayStaff: ScheduleStaff[] = staff) {
+    const generation=latest.current;
     if (!requestedLocationId || requestedLocationId.startsWith("demo-")) {
       setCallOutStaffIds([]);
       setSavedCallOutStaffIds([]);
@@ -545,6 +544,7 @@ export function ScheduleWorkspaceV3({refreshKey=0,onGenerate}:{refreshKey?:numbe
       { cache: "no-store" }
     );
     const data = await readJson<CallOutResponse>(response);
+    if(generation!==latest.current)return;
     if (!response.ok) throw new Error(data.error || "Saved call-outs could not be loaded.");
     const ids = data.selectedStaffIds ?? [];
     setCallOutStaffIds(ids);
@@ -552,15 +552,18 @@ export function ScheduleWorkspaceV3({refreshKey=0,onGenerate}:{refreshKey?:numbe
     setFullDayCallOutStaffIds((data.fullDayStaffIds ?? []).filter((id) => dayStaff.some((person) => person.id === id && person.availableSlots.length === 0)));
     const clientResponse = await fetch(`/api/client-call-outs?locationId=${encodeURIComponent(requestedLocationId)}&date=${encodeURIComponent(requestedDate)}`, { cache: "no-store" });
     const clientData = await readJson<ClientCallOutResponse>(clientResponse);
+    if(generation!==latest.current)return;
     if (!clientResponse.ok) throw new Error(clientData.error || "Client call-outs could not be loaded.");
     setCallOutClientIds(clientData.selectedClientIds ?? []);
     setSavedCallOutClientIds(clientData.selectedClientIds ?? []);
   }
 
   async function loadAttendance(loc = locationId, day = selectedDate) {
+    const generation=latest.current;
     if (!loc || loc.startsWith("demo-")) { setAttendance([]); setSavedAttendance([]); return; }
     const response = await fetch(`/api/attendance-overrides?locationId=${encodeURIComponent(loc)}&date=${encodeURIComponent(day)}`, { cache: "no-store" });
     const data = await readJson<{ overrides?: typeof attendance; error?: string }>(response);
+    if(generation!==latest.current)return;
     if (!response.ok) throw new Error(data.error || "Attendance overrides could not be loaded.");
     setAttendance(data.overrides ?? []);
     setSavedAttendance(data.overrides ?? []);
@@ -583,7 +586,7 @@ export function ScheduleWorkspaceV3({refreshKey=0,onGenerate}:{refreshKey?:numbe
       const data = await readJson<ScheduleResponse>(response);
       if(requestId!==latest.current)return;
       if (!response.ok) throw new Error(data.error || "Schedule could not be loaded.");
-      setSync({time:new Date().toLocaleTimeString(),connected:!!data.connected,review:data.review});
+      setSync({importedHours:data.importedHours,time:new Date().toLocaleTimeString(),connected:!!data.connected,review:data.review});
       const roleOrder:Record<string,number>={BT:0,RBT:0,INTERN:1,OFFICE_MANAGER:2,BCBA:3,OTHER:4,DIRECTOR:5};
       const nextStaff = [...(data.staff ?? [])].sort((a,b)=>(roleOrder[a.role??""]??6)-(roleOrder[b.role??""]??6));
       const nextAssignments = data.assignments ?? [];
@@ -1140,6 +1143,8 @@ export function ScheduleWorkspaceV3({refreshKey=0,onGenerate}:{refreshKey?:numbe
           <button className="button button-secondary" disabled={loading||working||!locationId} onClick={()=>void loadSchedule()}>Refresh Availability</button>
           <button className="button button-secondary" onClick={async()=>{await fetch("/api/session",{method:"DELETE"});window.location.assign("/login")}}>Sign out</button>
         </div>
+        {sync.connected&&!!sync.importedHours?.length&&<details><summary>Imported hours before manager overrides ({sync.importedHours.length})</summary>
+          <ul style={{maxHeight:240,overflowY:"auto"}}>{sync.importedHours.map((row,i)=><li key={i}>{row}</li>)}</ul></details>}
         {!!savedAttendance.length&&<details><summary>Manager overrides ({savedAttendance.length})</summary>{savedAttendance.map((r,i)=><div key={i}>{(r.personType==="staff"?rosterStaff:clients).find(p=>p.id===r.personId)?.name||r.personType} · {r.mode} {r.startTime}–{r.endTime}</div>)}</details>}
         {!!sync.review?.length&&<details><summary>Review calendar profiles ({sync.review.length})</summary>
         {sync.review.map(row=><form key={row.kind+row.id} onSubmit={e=>{e.preventDefault();void updateAvailability({choice:{id:row.id,kind:row.kind,target:new FormData(e.currentTarget).get("target")}})}}>
@@ -1164,8 +1169,8 @@ export function ScheduleWorkspaceV3({refreshKey=0,onGenerate}:{refreshKey?:numbe
         </div>
         <div className="toolbar-group">
           <button type="button" className={`button ${manualMode ? "button-warning" : "button-secondary"}`} disabled={working || loading || staff.length === 0} onClick={toggleManualMode}>Manual Mode: {manualMode ? "On" : "Off"}</button>
-          <button type="button" className="button button-secondary" disabled={working || loading || staff.length === 0} onClick={() => void requestGenerateWeek()}>Auto Generate Week</button>
-          {onGenerate&&<button type="button" className="button button-primary" disabled={working||loading||demoMode||!locationId} data-live-generate="true" onClick={onGenerate}>✦ AI Generate</button>}
+          <button type="button" className="button button-secondary" disabled={working || loading || !sync.time} onClick={() => void requestGenerateWeek()}>Auto Generate Week</button>
+          {onGenerate&&<button type="button" className="button button-primary" disabled={working||loading||demoMode||!locationId||!sync.time} data-live-generate="true" onClick={onGenerate}>✦ AI Generate</button>}
           <button type="button" className="button button-primary" disabled={working || loading || staff.length === 0} onClick={() => void requestAutoGenerate()}>{working ? "Working..." : "Auto Generate Day"}</button>
         </div>
       </section>

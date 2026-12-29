@@ -153,8 +153,9 @@ export async function GET(request: Request) {
 
     return NextResponse.json({
       clients: clientRows,
-      connected:dayData.connectedCalendar,review:dayData.review,
+      importedHours:dayData.importedHours,connected:dayData.connectedCalendar,review:dayData.review,
       calendarWarnings: [...dayData.calendarWarnings??[],...plainAssignments.filter((assignment) => {
+        if(String(assignment.assignmentType).startsWith("BREAK"))return !availableSlotMap.get(String(assignment.staffId))?.includes(String(assignment.startTime));
         if(assignment.assignmentType !== "CLIENT_1_TO_1") return false;
         const id=String(typeof assignment.clientId==="object"?assignment.clientId?._id:assignment.clientId);
         return !(absentClientIds.has(id) && availableSlotMap.get(String(assignment.staffId))?.includes(String(assignment.startTime)) &&

@@ -121,7 +121,7 @@ export async function POST(request: Request) {
       repairMode = "COVERAGE";
     }
 
-    const dayData = await buildDaySchedulerInput(locationId, date);
+    const dayData = await buildDaySchedulerInput(locationId, date,false,true);
     if(dayData.calendarWarnings?.some(w=>w.includes("need a matching scheduler profile")))
       return NextResponse.json({error:"Active calendar rows need matching scheduling profiles before generation. Refresh and review calendar warnings."},{status:409});
     const fixedNapApplication = await applyFixedNapSessions(
@@ -209,11 +209,6 @@ export async function POST(request: Request) {
       date,
     };
 
-    const removedSnapshots =
-      removedOriginalIds.length > 0
-        ? await ScheduleAssignment.find(removalFilter).lean()
-        : [];
-
     const preparedNewAssignments = newAssignments.map((assignment) => ({
       _id: new Types.ObjectId(),
       locationId,
@@ -233,43 +228,13 @@ export async function POST(request: Request) {
           : "Added by targeted call-out schedule repair."),
     }));
 
-    if (removedOriginalIds.length > 0) {
-      await ScheduleAssignment.deleteMany(removalFilter);
-    }
-
-    try {
-      if (preparedNewAssignments.length > 0) {
-        await ScheduleAssignment.insertMany(preparedNewAssignments);
+    await ScheduleAssignment.db.transaction(async session=>{
+      if(removedOriginalIds.length){
+        const removed=await ScheduleAssignment.deleteMany({...removalFilter,locked:{$ne:true},manuallyOverridden:{$ne:true},source:{$ne:"MANUAL"}},{session});
+        if(removed.deletedCount!==removedOriginalIds.length)throw new Error("Schedule changed during repair. Refresh and try again.");
       }
-    } catch (writeError) {
-      // Repair should never leave a selected day with holes simply because a
-      // replacement insert failed. Remove any partially inserted repair rows
-      // and restore the exact records that were removed.
-      try {
-        if (preparedNewAssignments.length > 0) {
-          await ScheduleAssignment.deleteMany({
-            _id: {
-              $in: preparedNewAssignments.map(
-                (assignment) => assignment._id
-              ),
-            },
-            locationId,
-            date,
-          });
-        }
-        if (removedSnapshots.length > 0) {
-          await ScheduleAssignment.insertMany(removedSnapshots, {
-            ordered: false,
-          });
-        }
-      } catch (rollbackError) {
-        console.error(
-          "CRITICAL: schedule repair rollback failed:",
-          rollbackError
-        );
-      }
-      throw writeError;
-    }
+      if(preparedNewAssignments.length)await ScheduleAssignment.insertMany(preparedNewAssignments,{session});
+    });
 
     const finalCoverage = auditFinalCoverage(
       schedulerInput.clients,

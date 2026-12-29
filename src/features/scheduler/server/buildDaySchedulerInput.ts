@@ -75,7 +75,7 @@ export type DaySchedulerData = {
   previousReferenceDate: string | null;
   historicalReferenceDates: string[];
   review?:Review[];calendarWarnings?: string[];
-  connectedCalendar?:boolean;
+  connectedCalendar?:boolean; importedHours?:string[];
 };
 
 function formatLocalDate(date: Date): string {
@@ -900,7 +900,7 @@ function mapReferenceAssignments(
 
 export async function buildDaySchedulerInput(
   locationId: string,
-  date: string, allowReview=false
+  date: string, allowReview=false, includeUnavailableAssignments=false
 ): Promise<DaySchedulerData> {
   await connectToDatabase();
 
@@ -971,6 +971,7 @@ export async function buildDaySchedulerInput(
   let staffDocuments = rawStaff as unknown as DatabaseRecord[];
   let clientDocuments = rawClients as unknown as DatabaseRecord[];
   const calendarWarnings:string[] = [];
+  const importedHours:string[]=[];
   if(snapshot){
     const staffOverlay=calendarProfileOverlay(snapshot,staffDocuments,"employee");
     const clientOverlay=calendarProfileOverlay(snapshot,clientDocuments,"client");
@@ -983,8 +984,17 @@ export async function buildDaySchedulerInput(
       const person=snapshot.people.find(row=>row.kind==="client"&&row.id===p.calendarSourceId)!;
       return {...p,serviceSetting:/home/i.test(person.category||"")?"IN_HOME":person.category?"IN_CENTER":p.serviceSetting};
     });
+    if(allowReview)for(const person of snapshot.people){
+      const records=person.kind==="employee"?staffOverlay.profiles:clientOverlay.profiles;
+      const row=records.find(r=>r.calendarSourceId===person.id);
+      const status=snapshot.holiday?"Holiday":person.active===false?"Inactive":person.onHold?"On hold":
+        person.startDate&&date<person.startDate?"Starts "+person.startDate:
+        person.endDate&&date>person.endDate?"Ended "+person.endDate:
+        !row?"Review profile":row.calendarRanges.map((range:{startTime:string,endTime:string})=>range.startTime+"–"+range.endTime).join(", ")||"Off";
+      importedHours.push([person.kind==="employee"?"Staff":"Client",person.firstName+" "+person.lastName,status].join(" · "));
+    }
     calendarWarnings.push(...staffOverlay.warnings,...clientOverlay.warnings);
-    if(!allowReview&&calendarWarnings.some(w=>w.includes("need a matching scheduler profile")))throw new CalendarConnectionError("Review unmatched calendar profiles and attendance events before scheduling.");
+    if(!allowReview&&calendarWarnings.some(w=>w.includes("need a matching scheduler profile")||w.includes("Review before scheduling.")))throw new CalendarConnectionError("Review calendar profile links and attendance times before scheduling.");
   }
   const speechSessions = rawSpeechSessions as unknown as DatabaseRecord[];
   const assignmentDocuments = rawAssignments as unknown as DatabaseRecord[];
@@ -1043,7 +1053,7 @@ export async function buildDaySchedulerInput(
   const schedulableStaffIds = new Set(staff.map((staffMember) => staffMember.id));
   const existingAssignments = mapExistingAssignments(
     assignmentDocuments.filter((assignment) =>
-      schedulableStaffIds.has(String(assignment.staffId)) || assignment.locked || assignment.source === "MANUAL"
+      includeUnavailableAssignments || schedulableStaffIds.has(String(assignment.staffId)) || assignment.locked || assignment.source === "MANUAL"
     )
   );
 
@@ -1206,7 +1216,7 @@ export async function buildDaySchedulerInput(
   };
 
   return {
-    input,calendarWarnings,connectedCalendar:!!snapshot,review,
+    input,calendarWarnings,importedHours,connectedCalendar:!!snapshot,review,
     extendedRules,
     staff,
     clients,
