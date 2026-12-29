@@ -1,4 +1,4 @@
-import { getSlotsInsideTimeRange } from "./dateUtils";
+import { getSlotsInsideTimeRange, getEndTimeForSlot } from "./dateUtils";
 
 export type AttendanceWindow = {
   mode: "IN" | "OUT";
@@ -19,6 +19,5 @@ export function applyAttendanceWindow(
   if (window.mode === "IN") {
     return [...new Set([...slots, ...interval])].sort();
   }
-  const blocked = new Set(interval);
-  return slots.filter((slot) => !blocked.has(slot));
+  return slots.filter((slot) => !(slot < window.endTime && getEndTimeForSlot(slot) > window.startTime));
 }

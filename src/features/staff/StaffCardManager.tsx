@@ -23,6 +23,7 @@ type StaffRole =
   | "INTERN"
   | "BCBA"
   | "OFFICE_MANAGER"
+  | "DIRECTOR"
   | "OTHER";
 
 type LocationOption = {
@@ -858,6 +859,7 @@ export function StaffCardManager() {
                 <option value="RBT">RBT</option>
                 <option value="INTERN">Intern</option>
                 <option value="OFFICE_MANAGER">Office Manager</option>
+                <option value="DIRECTOR">Director</option>
                 <option value="BCBA">BCBA</option>
                 <option value="OTHER">Other</option>
               </select>

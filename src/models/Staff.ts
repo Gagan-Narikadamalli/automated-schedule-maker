@@ -34,6 +34,7 @@ const StaffSchema = new Schema(
       required: true,
       index: true,
     },
+    calendarSourceId: { type: String, default: undefined },
     fullName: {
       type: String,
       required: true,
@@ -49,7 +50,7 @@ const StaffSchema = new Schema(
     },
     role: {
       type: String,
-      enum: ["BT", "RBT", "INTERN", "BCBA", "OFFICE_MANAGER", "OTHER"],
+      enum: ["BT", "RBT", "INTERN", "BCBA", "OFFICE_MANAGER", "DIRECTOR", "OTHER"],
       required: true,
     },
     employeeType: {
@@ -110,5 +111,7 @@ const StaffSchema = new Schema(
 );
 
 StaffSchema.index({ locationId: 1, active: 1, fullName: 1 });
+
+StaffSchema.index({locationId:1,calendarSourceId:1},{unique:true,partialFilterExpression:{calendarSourceId:{$type:"string"}}});
 
 export const Staff = models.Staff ?? model("Staff", StaffSchema);

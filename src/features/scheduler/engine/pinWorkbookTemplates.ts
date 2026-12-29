@@ -1,3 +1,4 @@
+import { canAssignStaffToClient } from "./constraints";
 import type { SchedulerAssignment, SchedulerInput } from "./types";
 
 export type TemplatePinRejection = {
@@ -18,17 +19,12 @@ export function pinWorkbookTemplates(input: SchedulerInput): {
   const calledOut = new Set(input.callOutStaffIds);
   const pinned: SchedulerAssignment[] = [];
   const rejected: TemplatePinRejection[] = [];
-  const staffSlots = new Set<string>();
-  const clientSlots = new Set<string>();
-  const staffWithBreak = new Set<string>();
+  const protectedRows = input.existingAssignments.filter(a=>a.locked || a.source==="MANUAL" || a.assignmentType==="SPEECH" || a.assignmentType==="UNAVAILABLE");
+  const staffSlots = new Set(protectedRows.map(a=>a.staffId+"|"+a.startTime));
+  const clientSlots = new Set(protectedRows.filter(a=>a.assignmentType==="CLIENT_1_TO_1").map(a=>a.clientId+"|"+a.startTime));
+  const staffWithBreak = new Set(protectedRows.filter(a=>a.assignmentType.startsWith("BREAK")).map(a=>a.staffId));
   let primaryCount = 0;
   let secondaryCount = 0;
-  const primaryClientIds = new Set(input.referenceAssignments
-    .filter(item => item.source === "TEMPLATE" &&
-      item.note?.startsWith("Priority 1 saved workbook template:") &&
-      item.assignmentType === "CLIENT_1_TO_1" && Boolean(item.clientId))
-    .map(item => item.clientId));
-
   // The references are already provided in layer order by the database
   // builder: first exact-date workbook, then previous-week workbook.
   // Keep that order across the whole day, not merely within each time slot.
@@ -38,7 +34,7 @@ export function pinWorkbookTemplates(input: SchedulerInput): {
      item.note?.startsWith("Priority 2 saved workbook template:"))
   );
 
-  for (const reference of references) {
+  for (const reference of references.sort((a,b)=>Number(a.note?.startsWith("Priority 2"))-Number(b.note?.startsWith("Priority 2"))||a.startTime.localeCompare(b.startTime))) {
     const member = staff.get(reference.staffId);
     const client = reference.clientId ? clients.get(reference.clientId) : null;
     const isBreak = ["BREAK", "BREAK_NAP", "BREAK_SPEECH"].includes(reference.assignmentType);
@@ -55,9 +51,7 @@ export function pinWorkbookTemplates(input: SchedulerInput): {
     } else if (staffSlots.has(staffKey)) {
       reason = "A higher-priority workbook block already occupies this staff/time cell";
     } else if (reference.assignmentType === "CLIENT_1_TO_1") {
-      if (reference.note?.startsWith("Priority 2") && primaryClientIds.has(reference.clientId)) {
-        reason = "Client already appears in the primary week template";
-      } else if (!client || !client.requiredSlots.includes(reference.startTime)) {
+      if (!client || !client.requiredSlots.includes(reference.startTime)) {
         reason = "Client is absent or outside required service time";
       } else if (clientSlots.has(clientKey)) {
         reason = "A higher-priority workbook block already covers this client/time cell";
@@ -70,6 +64,11 @@ export function pinWorkbookTemplates(input: SchedulerInput): {
       }
     } else if (!["BREAK", "BREAK_NAP", "BREAK_SPEECH"].includes(reference.assignmentType)) {
       reason = "Unsupported workbook block type";
+    }
+    if (!reason && reference.assignmentType === "CLIENT_1_TO_1" && member && client) {
+      const result = canAssignStaffToClient({staffMember:member,client,startTime:reference.startTime,
+        assignments:[...protectedRows,...pinned],callOutStaffIds:calledOut,rules:input.rules});
+      if (!result.allowed) reason = result.reason ?? "Scheduling constraint";
     }
     if (reason) {
       rejected.push({staffId:reference.staffId, clientId:reference.clientId,

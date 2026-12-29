@@ -1,8 +1,12 @@
+import {syncProfiles,sourceRole,type Review} from "./syncProfiles";
+import { Location } from "@/models/Location";
+import {CalendarConnectionError, calendarProfileOverlay, getCalendarSnapshot} from "./connectedCalendar";
 import { selectBestWeekdayTemplate } from "@/features/scheduler/server/selectBestWeekdayTemplate";
 import {
   getDayKeys,
   getSlotsInsideTimeRange,
   patternMatchesDate,
+  getEndTimeForSlot,
 } from "@/features/scheduler/engine/dateUtils";
 import type {
   SchedulerAssignment,
@@ -70,6 +74,8 @@ export type DaySchedulerData = {
   autoTemplateName: string | null;
   previousReferenceDate: string | null;
   historicalReferenceDates: string[];
+  review?:Review[];calendarWarnings?: string[];
+  connectedCalendar?:boolean;
 };
 
 function formatLocalDate(date: Date): string {
@@ -163,7 +169,7 @@ function removeBlockedSlots(
 ): string[] {
   return slots.filter((slot) => {
     return !ranges.some((range) => {
-      return slot >= range.startTime && slot < range.endTime;
+      return slot < range.endTime && getEndTimeForSlot(slot) > range.startTime;
     });
   });
 }
@@ -549,6 +555,7 @@ function normalizeStaffRole(value: unknown): StaffRole {
     value === "RBT" ||
     value === "INTERN" ||
     value === "OFFICE_MANAGER" ||
+    value === "DIRECTOR" ||
     value === "BCBA" ||
     value === "OTHER"
   ) {
@@ -893,7 +900,7 @@ function mapReferenceAssignments(
 
 export async function buildDaySchedulerInput(
   locationId: string,
-  date: string
+  date: string, allowReview=false
 ): Promise<DaySchedulerData> {
   await connectToDatabase();
 
@@ -904,6 +911,11 @@ export async function buildDaySchedulerInput(
     8
   );
 
+  const location = await Location.findOne({_id:locationId,active:true}).select("code attendanceSource").lean() as {code?:string;attendanceSource?:string}|null;
+  if(!location?.code)throw new CalendarConnectionError("Select an active clinic.");
+  const snapshot = location?.attendanceSource !== "MANUAL" && location?.code ? await getCalendarSnapshot(location.code,date) : null;
+  if(location?.attendanceSource==="CONNECTED"&&!snapshot)throw new CalendarConnectionError("The selected clinic calendar connection is not available.");
+  const review=snapshot?await syncProfiles(locationId,snapshot):[];
   const [
     rawStaff,
     rawClients,
@@ -956,8 +968,24 @@ export async function buildDaySchedulerInput(
     }).lean(),
   ]);
 
-  const staffDocuments = rawStaff as unknown as DatabaseRecord[];
-  const clientDocuments = rawClients as unknown as DatabaseRecord[];
+  let staffDocuments = rawStaff as unknown as DatabaseRecord[];
+  let clientDocuments = rawClients as unknown as DatabaseRecord[];
+  const calendarWarnings:string[] = [];
+  if(snapshot){
+    const staffOverlay=calendarProfileOverlay(snapshot,staffDocuments,"employee");
+    const clientOverlay=calendarProfileOverlay(snapshot,clientDocuments,"client");
+    staffDocuments=staffOverlay.profiles.filter(p=>p.calendarEligible).map(p=>{
+      const person=snapshot.people.find(row=>row.kind==="employee"&&row.id===p.calendarSourceId)!;
+      const role=sourceRole(person);
+      return {...p,fullName:[person.firstName,person.lastName].join(" ").trim(),role:role==="OTHER"?p.role:role};
+    });
+    clientDocuments=clientOverlay.profiles.filter(p=>p.calendarEligible).map(p=>{
+      const person=snapshot.people.find(row=>row.kind==="client"&&row.id===p.calendarSourceId)!;
+      return {...p,serviceSetting:/home/i.test(person.category||"")?"IN_HOME":person.category?"IN_CENTER":p.serviceSetting};
+    });
+    calendarWarnings.push(...staffOverlay.warnings,...clientOverlay.warnings);
+    if(!allowReview&&calendarWarnings.some(w=>w.includes("need a matching scheduler profile")))throw new CalendarConnectionError("Review unmatched calendar profiles and attendance events before scheduling.");
+  }
   const speechSessions = rawSpeechSessions as unknown as DatabaseRecord[];
   const assignmentDocuments = rawAssignments as unknown as DatabaseRecord[];
   const rulesDocument = rawRules as unknown as DatabaseRecord | null;
@@ -1015,7 +1043,7 @@ export async function buildDaySchedulerInput(
   const schedulableStaffIds = new Set(staff.map((staffMember) => staffMember.id));
   const existingAssignments = mapExistingAssignments(
     assignmentDocuments.filter((assignment) =>
-      schedulableStaffIds.has(String(assignment.staffId))
+      schedulableStaffIds.has(String(assignment.staffId)) || assignment.locked || assignment.source === "MANUAL"
     )
   );
 
@@ -1041,8 +1069,11 @@ export async function buildDaySchedulerInput(
     template.sourceType === "HISTORICAL_WORKBOOK" &&
     String(template.sourceDate ?? "") === date
   ) ?? null;
-  const primaryExactTemplate = exactDatedWorkbookTemplate ?? explicitTemplate ?? configuredFirst ??
-    (extendedRules.autoUseWeekdayTemplate ? selectBestWeekdayTemplate(templateDocuments, staff, clients) : null);
+  const datedTemplates = templateDocuments.filter(t => t.learningOnly !== true &&
+    t.active !== false && t.assignments?.length && (!t.sourceDate || String(t.sourceDate) <= date))
+    .sort((a,b)=>String(b.sourceDate ?? b.createdAt ?? "").localeCompare(String(a.sourceDate ?? a.createdAt ?? "")));
+  const primaryExactTemplate = explicitTemplate ?? configuredFirst ?? exactDatedWorkbookTemplate ??
+    (extendedRules.autoUseWeekdayTemplate ? datedTemplates[0] ?? selectBestWeekdayTemplate(templateDocuments.filter(t=>!t.sourceDate), staff, clients) : null);
 
   // Applying a template to a specific date is an explicit manager choice.
   // Its saved reference cells outrank automatic weekday-template selection
@@ -1062,7 +1093,7 @@ export async function buildDaySchedulerInput(
     String(template.sourceDate ?? "") === priorWorkbookDate.toISOString().slice(0, 10)
   ) ?? null;
   const orderedExactTemplates =
-    [primaryExactTemplate, previousWeekWorkbookTemplate ?? configuredSecond]
+    [primaryExactTemplate, configuredSecond ?? (previousWeekWorkbookTemplate !== primaryExactTemplate ? previousWeekWorkbookTemplate : null) ?? datedTemplates.find(t=>t!==primaryExactTemplate)]
       .filter((item): item is DatabaseRecord => Boolean(item))
       .filter((item,index,array)=>array.findIndex(candidate=>String(candidate._id)===String(item._id))===index);
   const templateReferences = orderedExactTemplates.flatMap((template,index) =>
@@ -1083,8 +1114,8 @@ export async function buildDaySchedulerInput(
   const latestPreviousReferenceDate: string | null = null;
 
   const fullDayCallOutStaffIds = [
-    ...partialCallOuts.filter((record) => record.startTime <= "08:00" && record.endTime >= "17:00").map((record) => record.staffId),
-    ...[...staffAttendanceOverrides.entries()].filter(([, record]) => record.mode === "OUT" && record.startTime <= "08:00" && record.endTime >= "17:00").map(([id]) => id),
+    ...partialCallOuts.filter((record) => record.startTime <= "08:00" && record.endTime >= "20:00").map((record) => record.staffId),
+    ...[...staffAttendanceOverrides.entries()].filter(([, record]) => record.mode === "OUT" && record.startTime <= "08:00" && record.endTime >= "20:00").map(([id]) => id),
   ];
 
   const input: SchedulerInput = {
@@ -1175,7 +1206,7 @@ export async function buildDaySchedulerInput(
   };
 
   return {
-    input,
+    input,calendarWarnings,connectedCalendar:!!snapshot,review,
     extendedRules,
     staff,
     clients,

@@ -1,3 +1,4 @@
+import { CalendarConnectionError } from "@/features/scheduler/server/connectedCalendar";
 import { NextResponse } from "next/server";
 
 import { getEndTimeForSlot, patternMatchesDate } from "@/features/scheduler/engine/dateUtils";
@@ -90,20 +91,20 @@ export async function GET(request: Request) {
   try {
     await connectToDatabase();
 
+    const dayData=await buildDaySchedulerInput(locationId,date,true);
     const [
-      dayData,
       staffDocuments,
       clientDocuments,
       assignments,
       savedDates,
     ] = await Promise.all([
-      buildDaySchedulerInput(locationId, date),
+
       Staff.find({ locationId, active: true })
         .select("fullName role color teamId shiftPatterns startDate endDate onHold")
         .sort({ fullName: 1 })
         .lean(),
       Client.find({ locationId, active: true })
-        .select("displayCode color")
+        .select("fullName displayCode color")
         .lean(),
       ScheduleAssignment.find({ locationId, date })
         .populate("clientId", "displayCode color supportLevel teamId")
@@ -152,6 +153,13 @@ export async function GET(request: Request) {
 
     return NextResponse.json({
       clients: clientRows,
+      connected:dayData.connectedCalendar,review:dayData.review,
+      calendarWarnings: [...dayData.calendarWarnings??[],...plainAssignments.filter((assignment) => {
+        if(assignment.assignmentType !== "CLIENT_1_TO_1") return false;
+        const id=String(typeof assignment.clientId==="object"?assignment.clientId?._id:assignment.clientId);
+        return !(absentClientIds.has(id) && availableSlotMap.get(String(assignment.staffId))?.includes(String(assignment.startTime)) &&
+          effectiveClients.some(c=>c.id===id&&c.requiredSlots.includes(String(assignment.startTime))));
+      }).map(a=>"Review "+(plainStaffDocuments.find(m=>String(m._id)===String(a.staffId))?.fullName??a.staffId)+" at "+a.startTime+" in Minimal Fix. Saved coverage conflicts with availability.")],
       rosterStaff: plainStaffDocuments.map((member) => ({
         id: String(member._id),
         name: firstNameOnly(member.fullName),
@@ -170,7 +178,7 @@ export async function GET(request: Request) {
           const staffId = String(staffMember._id);
           const hasSavedAssignment = plainAssignments.some((assignment) => String(assignment.staffId) === staffId);
           const isOnHold = staffMember.onHold === true;
-          return isOnHold
+          return hasSavedAssignment || isOnHold
             ? hasShiftToday || hasSavedAssignment
             : Boolean(schedulerMember && (schedulerMember.availableSlots.length > 0 || hasShiftToday));
         })
@@ -183,7 +191,7 @@ export async function GET(request: Request) {
           onHold: staffMember.onHold === true,
           availableSlots: staffMember.onHold === true ? [] : availableSlotMap.get(String(staffMember._id)) ?? [],
         })),
-      assignments: plainAssignments.filter((assignment) => !assignment.clientId || assignment.assignmentType !== "CLIENT_1_TO_1" || absentClientIds.has(String(typeof assignment.clientId === "object" ? assignment.clientId._id : assignment.clientId))).map((assignment) => serializeAssignment(assignment)),
+      assignments: plainAssignments.map((assignment) => serializeAssignment(assignment)),
       clientEvents: effectiveClients.flatMap((client) => {
         const presentation = clientPresentation.get(client.id);
         return [
@@ -212,6 +220,7 @@ export async function GET(request: Request) {
       configuredNapSessions: fixedNapApplication.sessionCount,
     });
   } catch (error) {
+    if(error instanceof CalendarConnectionError) return NextResponse.json({error:error.message},{status:503});
     console.error("Failed to load schedule:", error);
 
     return NextResponse.json(
@@ -475,6 +484,7 @@ export async function PUT(request: Request) {
       },
     });
   } catch (error) {
+    if(error instanceof CalendarConnectionError) return NextResponse.json({error:error.message},{status:503});
     console.error("Manual schedule update failed:", error);
 
     return NextResponse.json(

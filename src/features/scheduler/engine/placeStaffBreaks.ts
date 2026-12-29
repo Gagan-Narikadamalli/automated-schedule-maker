@@ -49,7 +49,6 @@ type FixedEventCandidate = {
   eventEndTime: string;
 };
 
-const NAP_BREAK_WINDOW_END = "14:00";
 
 function shiftTime(startTime: string, minuteOffset: number): string | null {
   const [hoursText, minutesText] = startTime.split(":");
@@ -359,32 +358,7 @@ function findBestFreeBreaks(
           )
         );
         const availableEvent = alreadyLinked ? null : fixedEvent;
-        const isBtStaff =
-          staffMember.role === "BT" || staffMember.role === "RBT";
-        const reliefWindowStart = shiftTime(rules.breakWindowStart, -60) ??
-          rules.breakWindowStart;
-        const reliefWindowEnd = shiftTime(rules.breakWindowEnd, 60) ??
-          rules.breakWindowEnd;
-        const allowedWindowStart = isBtStaff
-          ? rules.breakWindowStart
-          : reliefWindowStart;
-        const allowedWindowEnd = isBtStaff
-          ? rules.breakWindowEnd
-          : reliefWindowEnd;
-        // The BT lunch window's end is the latest permitted break START.
-        // A 2:00 PM BT break therefore occupies 2:00-2:30 PM.
-        const insideRoleWindow =
-          slotTime >= allowedWindowStart &&
-          slotTime <= allowedWindowEnd;
-        const insideNapExtension =
-          availableEvent?.assignmentType === "BREAK_NAP" &&
-          slotTime >= rules.breakWindowStart &&
-          slotTime <= NAP_BREAK_WINDOW_END;
-
-        if (!insideRoleWindow && !insideNapExtension) {
-          return null;
-        }
-
+        if (slotTime < rules.breakWindowStart || slotTime > rules.breakWindowEnd) return null;
         return {
           slotTime,
           fixedEvent: availableEvent,
@@ -958,14 +932,8 @@ export function placeStaffBreaksAfterCoverage({
       continue;
     }
 
-    const isBtStaff =
-      staffMember.role === "BT" || staffMember.role === "RBT";
-    const earliestBreakStart = isBtStaff
-      ? rules.breakWindowStart
-      : shiftTime(rules.breakWindowStart, -60) ?? rules.breakWindowStart;
-    const latestBreakStart = isBtStaff
-      ? rules.breakWindowEnd
-      : shiftTime(rules.breakWindowEnd, 60) ?? rules.breakWindowEnd;
+    const earliestBreakStart=rules.breakWindowStart;
+    const latestBreakStart=rules.breakWindowEnd;
     const availableHours =
       (staffMember.availableSlots.length * rules.slotLengthMinutes) / 60;
     const hasBreakWindowAvailability = staffMember.availableSlots.some(

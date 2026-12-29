@@ -13,6 +13,7 @@ export type StaffRole =
   | "RBT"
   | "INTERN"
   | "OFFICE_MANAGER"
+  | "DIRECTOR"
   | "BCBA"
   | "OTHER";
 

@@ -82,8 +82,9 @@ export async function applyFixedNapSessions(
       const endTime = String(session.endTime ?? "");
       if (!startTime || !endTime || endTime <= startTime) continue;
 
+      if (clientNapSlots.size > 0) break;
       const allowedSlots = new Set(client.requiredSlots);
-      const windowSlots = getSlotsInsideTimeRange(startTime, endTime).filter(
+      const windowSlots = getSlotsInsideTimeRange(startTime, endTime).concat(getSlotsInsideTimeRange(startTime,endTime).length > 1 ? [endTime] : []).filter(
         (slot) => allowedSlots.has(slot)
       );
       const selectedSlots = selectThirtyMinuteNapSlots(

@@ -443,7 +443,7 @@ function testBtMayStartLunchAtTwoPm() {
   );
 }
 
-function testNonBtReliefStaffBreaksOutsideBtLunchWhenPossible() {
+function testReliefStaffBreaksWithinConfiguredWindow() {
   const bt = {
     ...createStaff("bt-lunch", "BT Lunch", "BT"),
     availableSlots: [
@@ -488,8 +488,8 @@ function testNonBtReliefStaffBreaksOutsideBtLunchWhenPossible() {
     "BT lunch must start between 11:00 AM and 2:00 PM."
   );
   assert.ok(
-    managerBreak.startTime < "11:00" || managerBreak.startTime > "14:00",
-    "Manager break should be outside BT lunch when a suitable alternative exists."
+    managerBreak.startTime >= "11:00" && managerBreak.startTime <= "14:00",
+    "Manager breaks must use the configured start window unless a separate explicit rule is enabled."
   );
 }
 
@@ -561,7 +561,7 @@ function runBreakEligibilityRegressionScenarios() {
   testClientNapCannotBeClaimedByTwoStaffBreaks();
   testEnrichmentNeverDuplicatesNapLink();
   testBtMayStartLunchAtTwoPm();
-  testNonBtReliefStaffBreaksOutsideBtLunchWhenPossible();
+  testReliefStaffBreaksWithinConfiguredWindow();
   testCaregiverCanTakeBreakInMiddleOfLongNap();
   console.log("Break eligibility regression scenarios passed.");
 }

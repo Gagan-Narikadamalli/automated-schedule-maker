@@ -1,4 +1,6 @@
-import { coverageThenBreaks } from "@/features/scheduler/engine/coverageThenBreaks";
+import {validateFinalPlan} from "@/features/scheduler/engine/validateFinalPlan";
+import { CalendarConnectionError } from "@/features/scheduler/server/connectedCalendar";
+import { planStrictTemplateDay } from "@/features/scheduler/engine/strictTemplatePlan";
 import { NextResponse } from "next/server";
 
 import { auditFinalCoverage } from "@/features/scheduler/engine/auditFinalCoverage";
@@ -144,6 +146,13 @@ export async function POST(request: Request) {
 
     await connectToDatabase();
 
+    // Resolve every weekday before the first replacement so a failed calendar
+    // request cannot leave an earlier day regenerated.
+    const inputs = new Map<string,Awaited<ReturnType<typeof buildDaySchedulerInput>>>();
+    for (const date of dates) {
+      const day = new Date(date+"T12:00:00Z").getUTCDay();
+      if(day!==0&&day!==6) inputs.set(date,await buildDaySchedulerInput(locationId,date));
+    }
     const results = [];
 
     for (const date of dates) {
@@ -158,7 +167,9 @@ export async function POST(request: Request) {
         continue;
       }
 
-      const dayData = await buildDaySchedulerInput(locationId, date);
+      const dayData = inputs.get(date)!;
+    if(dayData.calendarWarnings?.some(w=>w.includes("need a matching scheduler profile")))
+      return NextResponse.json({error:"Active calendar rows need matching scheduling profiles before generation. Refresh and review calendar warnings."},{status:409});
       const fixedNapApplication = await applyFixedNapSessions(
         locationId,
         date,
@@ -181,11 +192,14 @@ export async function POST(request: Request) {
         shouldKeepExistingAssignment
       );
 
-      const {coverageResult,breakPlan} = coverageThenBreaks({
+      const {coverageResult,breakPlan} = planStrictTemplateDay({
         ...schedulerInput,
         existingAssignments: protectedAssignments,
+        referenceAssignments: schedulerInput.referenceAssignments.filter(a=>a.source!=="AUTO"&&!schedulerInput.existingAssignments.some(old=>old.id===a.id)),
       },dayData.extendedRules);
       const enrichedAssignments = breakPlan.assignments;
+    const planConflicts=validateFinalPlan(schedulerInput,enrichedAssignments,dayData.extendedRules);
+    if(planConflicts.length)return NextResponse.json({error:"Schedule not saved: "+planConflicts.join(" ")},{status:409});
       const finalCoverage = auditFinalCoverage(
         schedulerInput.clients,
         enrichedAssignments,
@@ -284,6 +298,7 @@ export async function POST(request: Request) {
       results,
     });
   } catch (error) {
+    if(error instanceof CalendarConnectionError) return NextResponse.json({error:error.message},{status:503});
     console.error("Schedule range generation failed:", error);
 
     return NextResponse.json(

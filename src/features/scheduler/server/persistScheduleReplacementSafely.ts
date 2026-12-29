@@ -15,6 +15,7 @@ export async function persistScheduleReplacementSafely(args: {
   replaceableFilter: ReplaceableFilter;
   blockEmptyReplacement?: boolean;
 }) {
+  return ScheduleAssignment.db.transaction(async session => {
   const baseFilter = {
     locationId: args.locationId,
     date: args.date,
@@ -22,6 +23,7 @@ export async function persistScheduleReplacementSafely(args: {
   };
 
   const previous = (await ScheduleAssignment.find(baseFilter)
+    .session(session)
     .select("_id staffId startTime clientId assignmentType endTime locked note")
     .lean()) as unknown as Array<{
     _id: unknown;
@@ -80,9 +82,8 @@ export async function persistScheduleReplacementSafely(args: {
       },
     }));
 
-    // New/replacement blocks are written before stale blocks are removed.
-    // If this fails, the old saved schedule remains present.
-    await ScheduleAssignment.bulkWrite(operations, { ordered: true });
+    // All writes and stale deletions commit atomically in one transaction.
+    await ScheduleAssignment.bulkWrite(operations, { ordered: true, session });
   }
 
   const replacementKeys = new Set(
@@ -104,7 +105,7 @@ export async function persistScheduleReplacementSafely(args: {
       _id: { $in: staleIds },
       locationId: args.locationId,
       date: args.date,
-    });
+    }, {session});
   }
 
   return {
@@ -117,4 +118,5 @@ export async function persistScheduleReplacementSafely(args: {
     changedCount,
     addedCount,
   };
+  });
 }

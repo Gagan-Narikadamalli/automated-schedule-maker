@@ -836,10 +836,12 @@ function coverageRoleTier(staffMember: SchedulerStaff): number {
       return 1;
     case "OFFICE_MANAGER":
       return 2;
-    case "OTHER":
-      return 3;
     case "BCBA":
+      return 3;
+    case "OTHER":
       return 4;
+    case "DIRECTOR":
+      return 5;
     default:
       return 5;
   }

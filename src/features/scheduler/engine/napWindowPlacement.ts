@@ -5,8 +5,7 @@ export type NapWindowStaffAvailability = {
 };
 
 /**
- * Select exactly 30 minutes from a flexible nap window. Only the first or last
- * contiguous portion is considered. Prefer the edge that leaves the greatest
+ * Select exactly 30 minutes from a flexible nap window. Every contiguous portion is considered. Prefer a slot that leaves the greatest
  * eligible BT/RBT availability immediately before or after the nap so the
  * assigned caregiver can combine the nap with their own break.
  */
@@ -21,13 +20,8 @@ export function selectThirtyMinuteNapSlots(
     Math.ceil(30 / slotLengthMinutes),
     1
   );
-  const firstNapSlots = windowSlots.slice(0, napSlotCount);
-  const lastNapSlots = windowSlots.slice(-napSlotCount);
-  const candidates = [
-    ...new Map(
-      [firstNapSlots, lastNapSlots].map((slots) => [slots.join("|"), slots])
-    ).values(),
-  ];
+  const candidates = windowSlots.slice(0, windowSlots.length - napSlotCount + 1)
+    .map((_, index) => windowSlots.slice(index, index + napSlotCount));
 
   const shiftTime = (time: string, minutes: number): string | null => {
     const [hours, minute] = time.split(":").map(Number);
@@ -44,17 +38,17 @@ export function selectThirtyMinuteNapSlots(
     ].filter((slot): slot is string => Boolean(slot));
     let btAvailability = 0;
     let otherAvailability = 0;
+    let alignedCaregivers = 0;
 
     for (const staffMember of staff) {
       if (
         staffMember.hardRestricted ||
-        !boundarySlots.some((slot) =>
-          staffMember.availableSlots.includes(slot)
-        )
+        !boundarySlots.some(slot => staffMember.availableSlots.includes(slot))
       ) {
         continue;
       }
 
+      if (slots.every(slot => staffMember.availableSlots.includes(slot))) alignedCaregivers += staffMember.role === "BT" || staffMember.role === "RBT" ? 10 : 1;
       if (staffMember.role === "BT" || staffMember.role === "RBT") {
         btAvailability += 1;
       } else {
@@ -62,7 +56,7 @@ export function selectThirtyMinuteNapSlots(
       }
     }
 
-    return btAvailability * 100 + otherAvailability;
+    return alignedCaregivers * 10000 + btAvailability * 100 + otherAvailability;
   };
 
   return [...candidates].sort((left, right) => {

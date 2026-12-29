@@ -1,3 +1,5 @@
+import {validateFinalPlan} from "@/features/scheduler/engine/validateFinalPlan";
+import { CalendarConnectionError } from "@/features/scheduler/server/connectedCalendar";
 import { coverageThenBreaks } from "@/features/scheduler/engine/coverageThenBreaks";
 import { Types } from "mongoose";
 import { NextResponse } from "next/server";
@@ -120,6 +122,8 @@ export async function POST(request: Request) {
     }
 
     const dayData = await buildDaySchedulerInput(locationId, date);
+    if(dayData.calendarWarnings?.some(w=>w.includes("need a matching scheduler profile")))
+      return NextResponse.json({error:"Active calendar rows need matching scheduling profiles before generation. Refresh and review calendar warnings."},{status:409});
     const fixedNapApplication = await applyFixedNapSessions(
       locationId,
       date,
@@ -155,6 +159,7 @@ export async function POST(request: Request) {
       }
       return false;
     });
+    if(invalidOriginals.some(a=>a.locked||a.source==="MANUAL")) return NextResponse.json({error:"A protected manual assignment conflicts with current attendance. Resolve it before repairing; no schedule was changed."},{status:409});
     const invalidIds = new Set(invalidOriginals.map(item => item.id));
     const schedulerInput = {
       ...originalSchedulerInput,
@@ -174,6 +179,8 @@ export async function POST(request: Request) {
 
     const {coverageResult,breakPlan}=coverageThenBreaks(schedulerInput,dayData.extendedRules,true,priorityRequirements);
     const result={...coverageResult,assignments:breakPlan.assignments};
+    const planConflicts=validateFinalPlan(originalSchedulerInput,result.assignments,dayData.extendedRules);
+    if(planConflicts.length)return NextResponse.json({error:"Repair not saved: "+planConflicts.join(" ")},{status:409});
     const affectedSlots = invalidOriginals.map(item => ({staffId:item.staffId,startTime:item.startTime}));
 
     const originalAssignmentIds = new Set(
@@ -388,6 +395,7 @@ export async function POST(request: Request) {
       uncoveredRequirements: finalCoverage.uncoveredRequirements,
     });
   } catch (error) {
+    if(error instanceof CalendarConnectionError) return NextResponse.json({error:error.message},{status:503});
     console.error("Schedule repair failed:", error);
 
     return NextResponse.json(

@@ -1,3 +1,6 @@
+import {validateFinalPlan} from "@/features/scheduler/engine/validateFinalPlan";
+import { CalendarConnectionError } from "@/features/scheduler/server/connectedCalendar";
+import {planStrictTemplateDay} from "@/features/scheduler/engine/strictTemplatePlan";
 import {comparePlans, fingerprint, planDetails} from "@/features/ai/calendarPlanner";
 import { NextResponse } from "next/server";
 import {
@@ -118,6 +121,8 @@ export async function POST(request: Request) {
     }
 
     const dayData = await buildDaySchedulerInput(locationId, date);
+    if(dayData.calendarWarnings?.some(w=>w.includes("need a matching scheduler profile")))
+      return NextResponse.json({error:"Active calendar rows need matching scheduling profiles before generation. Refresh and review calendar warnings."},{status:409});
     // Apply the selected date's saved nap sessions and attendance changes
     // before calculating capacity or assigning staff. A nap removes that
     // client's 1:1 demand for the nap window, allowing the assigned caregiver
@@ -182,12 +187,14 @@ export async function POST(request: Request) {
       const key = `${reference.staffId}|${reference.clientId ?? ""}|${reference.startTime}|${reference.assignmentType}`;
       return acceptedTemplateKeys.has(key);
     });
-    const {coverageResult,breakPlan,strategies} = comparePlans({
-      ...schedulerInput,
-      referenceAssignments: freshReferences,
-      existingAssignments: protectedAssignments,
-    },dayData.extendedRules,body.compareAlternatives===true||body.assistant==="preview"||body.assistant==="apply");
+    const freshInput = {...schedulerInput,referenceAssignments:freshReferences,existingAssignments:protectedAssignments};
+    const useAlternatives = body.compareAlternatives===true || body.assistant==="preview" || body.assistant==="apply";
+    const {coverageResult,breakPlan,strategies} = useAlternatives
+      ? comparePlans(freshInput,dayData.extendedRules,true)
+      : planStrictTemplateDay(freshInput,dayData.extendedRules);
     const enrichedAssignments = breakPlan.assignments;
+    const planConflicts=validateFinalPlan(schedulerInput,enrichedAssignments,dayData.extendedRules);
+    if(planConflicts.length)return NextResponse.json({error:"Schedule not saved: "+planConflicts.join(" ")},{status:409});
     const finalCoverage = auditFinalCoverage(
       schedulerInput.clients,
       enrichedAssignments,
@@ -355,6 +362,7 @@ export async function POST(request: Request) {
       readiness,
       metrics,
       warnings,
+      calendarWarnings: dayData.calendarWarnings ?? [],
       uncoveredRequirements: finalCoverage.uncoveredRequirements,
       managerGapCount,
       templateMatchedBlocks: templatePinning.pinned.length,
@@ -385,6 +393,7 @@ export async function POST(request: Request) {
       importedTrainingRecords: historicalTraining.matchedRecordCount,
     });
   } catch (error) {
+    if(error instanceof CalendarConnectionError) return NextResponse.json({error:error.message},{status:503});
     console.error("Schedule generation failed:", error);
 
     return NextResponse.json(

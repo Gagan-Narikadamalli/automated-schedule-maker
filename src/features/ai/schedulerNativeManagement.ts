@@ -46,7 +46,8 @@ function clarification(message: string): NativeSchedulerPlan {
 }
 
 function roleFrom(message: string):
-  | "BT" | "RBT" | "INTERN" | "BCBA" | "OFFICE_MANAGER" | "OTHER" | undefined {
+  | "BT" | "RBT" | "INTERN" | "BCBA" | "OFFICE_MANAGER" | "DIRECTOR" | "OTHER" | undefined {
+  if (/\bdirector\b/i.test(message)) return "DIRECTOR";
   if (/\boffice\s+manager\b/i.test(message)) return "OFFICE_MANAGER";
   if (/\brbt\b/i.test(message)) return "RBT";
   if (/\bbcba\b/i.test(message)) return "BCBA";
@@ -251,7 +252,7 @@ export function planNativeManagementAction(args: {
       shiftPatterns.length === 0
     ) {
       return clarification(
-        "Creating a staff member requires the full name, role (BT/RBT/INTERN/BCBA/OFFICE_MANAGER/OTHER), full-time or part-time status, start date, and regular working days/hours (for example Monday-Friday from 8 AM to 4 PM)."
+        "Creating a staff member requires the full name, role (BT/RBT/INTERN/BCBA/OFFICE_MANAGER/DIRECTOR/OTHER), full-time or part-time status, start date, and regular working days/hours (for example Monday-Friday from 8 AM to 4 PM)."
       );
     }
 

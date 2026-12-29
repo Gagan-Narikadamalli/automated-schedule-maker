@@ -79,6 +79,7 @@ const ClientSchema = new Schema(
       required: true,
       index: true,
     },
+    calendarSourceId: { type: String, default: undefined },
     fullName: {
       type: String,
       required: true,
@@ -165,5 +166,7 @@ const ClientSchema = new Schema(
 );
 
 ClientSchema.index({ locationId: 1, active: 1, displayCode: 1 });
+
+ClientSchema.index({locationId:1,calendarSourceId:1},{unique:true,partialFilterExpression:{calendarSourceId:{$type:"string"}}});
 
 export const Client = models.Client ?? model("Client", ClientSchema);

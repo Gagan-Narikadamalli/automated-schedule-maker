@@ -1,7 +1,7 @@
 "use client";
 
 import { signature } from "@/features/attendance/live";
-import { useEffect, useMemo, useState, type DragEvent } from "react";
+import { useRef,useEffect, useMemo, useState, type DragEvent } from "react";
 
 import { ManagementModal } from "@/components/ManagementModal";
 import { DAILY_TIME_SLOTS } from "./constants";
@@ -65,6 +65,9 @@ type UnplacedRecord = {
 };
 
 type ScheduleResponse = {
+  connected?:boolean;
+  review?: import("./server/syncProfiles").Review[];
+  calendarWarnings?:string[];
   locationId?: string;
   date?: string;
   staff?: ScheduleStaff[];
@@ -107,6 +110,7 @@ type GenerateMetrics = {
 };
 
 type GenerateResponse = {
+  calendarWarnings?:string[];
   success?: boolean;
   regenerationSummary?: { changed: number; unchanged: number; added: number; removed: number; protected: number };
   metrics?: GenerateMetrics;
@@ -339,6 +343,17 @@ function unplacedReasonLabel(record: UnplacedRecord): string {
 
 export function ScheduleWorkspaceV3({refreshKey=0,onGenerate}:{refreshKey?:number;onGenerate?:()=>void}) {
   const [locations, setLocations] = useState<LocationOption[]>([]);
+  const latest=useRef(0);
+  const [sync,setSync]=useState<{time:string,connected:boolean,review:ScheduleResponse["review"]}>({time:"",connected:true,review:[]});
+  async function updateAvailability(change:object){
+    setWorking(true);
+    try{
+      const res=await fetch("/api/availability",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({locationId,date:selectedDate,...change})});
+      if(!res.ok)throw Error();
+      await loadSchedule();
+    }catch{setStatusMessage("Availability update failed. Refresh and try again.");}
+    finally{setWorking(false);}
+  }
   const [locationId, setLocationId] = useState("");
   const [selectedDate, setSelectedDate] = useState(getTodayForDateInput);
   const [staff, setStaff] = useState<ScheduleStaff[]>([]);
@@ -552,6 +567,7 @@ export function ScheduleWorkspaceV3({refreshKey=0,onGenerate}:{refreshKey?:numbe
   }
 
   async function loadSchedule(requestedLocationId = locationId, requestedDate = selectedDate) {
+    const requestId=++latest.current;
     if (!requestedLocationId || !requestedDate) return;
     if (requestedLocationId.startsWith("demo-")) {
       loadDemoSchedule();
@@ -565,8 +581,11 @@ export function ScheduleWorkspaceV3({refreshKey=0,onGenerate}:{refreshKey?:numbe
         { cache: "no-store" }
       );
       const data = await readJson<ScheduleResponse>(response);
+      if(requestId!==latest.current)return;
       if (!response.ok) throw new Error(data.error || "Schedule could not be loaded.");
-      const nextStaff = data.staff ?? [];
+      setSync({time:new Date().toLocaleTimeString(),connected:!!data.connected,review:data.review});
+      const roleOrder:Record<string,number>={BT:0,RBT:0,INTERN:1,OFFICE_MANAGER:2,BCBA:3,OTHER:4,DIRECTOR:5};
+      const nextStaff = [...(data.staff ?? [])].sort((a,b)=>(roleOrder[a.role??""]??6)-(roleOrder[b.role??""]??6));
       const nextAssignments = data.assignments ?? [];
       setStaff(nextStaff);
       setRosterStaff(data.rosterStaff ?? []);
@@ -580,19 +599,22 @@ export function ScheduleWorkspaceV3({refreshKey=0,onGenerate}:{refreshKey?:numbe
         loadCallOuts(requestedLocationId, requestedDate, nextStaff),
         loadAttendance(requestedLocationId, requestedDate),
       ]);
+      if(requestId!==latest.current)return;
+      setSchedulerWarnings([]);
       const recentDates = data.recentSavedScheduleDates ?? [];
+      if(data.calendarWarnings?.length){setSchedulerWarnings(data.calendarWarnings);setShowSchedulerWarnings(true);}
       setStatusMessage(
         nextAssignments.length === 0 && recentDates.length > 0
           ? `No saved assignments exist for ${requestedDate}. Other saved schedules still exist in MongoDB on recent dates: ${recentDates.join(", ")}.`
           : `Loaded ${nextAssignments.length} saved assignment${nextAssignments.length === 1 ? "" : "s"}. ${data.requiredClientSlots ?? 0} client blocks require coverage.`
       );
     } catch (error) {
-      setLocations(DEMO_LOCATIONS);
-      setLocationId(DEMO_LOCATIONS[0].id);
-      loadDemoSchedule();
-      setStatusMessage(error instanceof Error ? `${error.message} Preview mode has been enabled.` : "The live schedule could not be loaded.");
+      if(requestId!==latest.current)return;
+      setSync({connected:true,time:"",review:[]});
+      setStaff([]);setClients([]);setRosterStaff([]);setInitialGrid([]);setSavedAttendance([]);setSchedulerWarnings([]);setEvents([]);setUnplacedAssignments([]);
+      setStatusMessage(error instanceof Error ? error.message : "The live schedule could not be loaded. Try refreshing.");
     } finally {
-      setLoading(false);
+      if(requestId===latest.current)setLoading(false);
     }
   }
 
@@ -934,7 +956,7 @@ export function ScheduleWorkspaceV3({refreshKey=0,onGenerate}:{refreshKey?:numbe
       const data = await readJson<GenerateResponse>(response);
       if (!response.ok) throw new Error(data.error || "The schedule could not be generated.");
       await loadSchedule();
-      const warningTexts = (data.warnings ?? []).map((warning) => {
+      const warningTexts = [...(data.calendarWarnings??[]), ...(data.warnings ?? [])].map((warning) => {
         if (typeof warning === "string") return warning;
         if (warning && typeof warning === "object") {
           const record = warning as { message?: string; code?: string; clientCode?: string; startTime?: string };
@@ -1109,6 +1131,22 @@ export function ScheduleWorkspaceV3({refreshKey=0,onGenerate}:{refreshKey?:numbe
         </div>
       </header>
 
+      {!demoMode&&<section className="toolbar-card" aria-label="Availability">
+        <div className="toolbar-group">
+          <select aria-label="Clinic availability source" disabled={loading||working||!locationId} value={sync.connected?"CONNECTED":"MANUAL"} onChange={e=>void updateAvailability({source:e.target.value})}>
+            <option value="CONNECTED">Connected Call-Out Calendar</option><option value="MANUAL">Manual Schedule Information</option>
+          </select>
+          <span role="status">{loading?"Refreshing…":sync.connected?locationName+" Call-Out Calendar · "+(sync.time?"Last synced "+sync.time:"Sync unavailable"):"Manual availability · "+locationName}</span>
+          <button className="button button-secondary" disabled={loading||working||!locationId} onClick={()=>void loadSchedule()}>Refresh Availability</button>
+          <button className="button button-secondary" onClick={async()=>{await fetch("/api/session",{method:"DELETE"});window.location.assign("/login")}}>Sign out</button>
+        </div>
+        {!!savedAttendance.length&&<details><summary>Manager overrides ({savedAttendance.length})</summary>{savedAttendance.map((r,i)=><div key={i}>{(r.personType==="staff"?rosterStaff:clients).find(p=>p.id===r.personId)?.name||r.personType} · {r.mode} {r.startTime}–{r.endTime}</div>)}</details>}
+        {!!sync.review?.length&&<details><summary>Review calendar profiles ({sync.review.length})</summary>
+        {sync.review.map(row=><form key={row.kind+row.id} onSubmit={e=>{e.preventDefault();void updateAvailability({choice:{id:row.id,kind:row.kind,target:new FormData(e.currentTarget).get("target")}})}}>
+          <label>{row.name} · {row.kind} #{row.id} <select required name="target" defaultValue=""><option value="">Choose a profile</option>{row.options.map(o=><option key={o.id} value={o.id}>{o.name} · {o.id.slice(-6)}</option>)}<option value="new">Create separate profile</option></select></label>
+          <button className="button button-secondary" disabled={working||loading}>Confirm link</button>
+        </form>)}</details>}
+      </section>}
       <section className="toolbar-card" aria-label="Schedule actions">
         <div className="toolbar-group">
           <button type="button" className="button button-secondary" disabled={working || loading || (rosterStaff.length === 0 && clients.length === 0)} onClick={() => { window.location.href = `/attendance?locationId=${encodeURIComponent(locationId)}&date=${encodeURIComponent(selectedDate)}`; }}>Call In / Call Out</button>

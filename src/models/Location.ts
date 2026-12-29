@@ -14,6 +14,7 @@ const LocationSchema = new Schema(
       uppercase: true,
       trim: true,
     },
+    attendanceSource: { type: String, enum: ["CONNECTED", "MANUAL"], default: undefined },
     timezone: {
       type: String,
       default: "America/New_York",
