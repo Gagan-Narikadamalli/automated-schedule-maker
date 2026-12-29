@@ -90,7 +90,7 @@ export async function getCalendarSnapshot(
       data.date !== date ||
       !Array.isArray(data.people) ||
       !Array.isArray(data.events) ||
-      !data.people.length ||
+      !["employee","client"].every(kind=>data.people.some(p=>p.kind===kind)) ||
       new Set(data.people.map((p) => p.kind + p.id)).size !==
         data.people.length ||
       data.events.some(

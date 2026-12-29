@@ -466,13 +466,16 @@ export function ScheduleWorkspaceV3({refreshKey=0,onGenerate}:{refreshKey?:numbe
     setCallOutStaffIds([]);
     setSavedCallOutStaffIds([]);
     setFullDayCallOutStaffIds([]);
-    if (!locationId || !selectedDate) return;
+    latest.current++;
+    setSync({connected:true,time:"",review:[]});
+    setSavedAttendance([]);setAttendance([]);setClients([]);setRosterStaff([]);setStaff([]);setInitialGrid([]);setEvents([]);setUnplacedAssignments([]);setSchedulerWarnings([]);
+    if (!locationId || !selectedDate) {setLoading(false);return;}
     void loadSchedule(locationId, selectedDate);
   }, [locationId, selectedDate,refreshKey]);
 
   const [liveStatus,setLiveStatus]=useState("Checking attendance");
   useEffect(()=>{
-    if(!locationId||demoMode||loading||working||showCallOutPanel)return;
+    if(!locationId||!selectedDate||demoMode||loading||working||showCallOutPanel)return;
     let stopped=false, pending=false;
     async function check(){
       if(document.hidden||pending)return;
@@ -489,7 +492,7 @@ export function ScheduleWorkspaceV3({refreshKey=0,onGenerate}:{refreshKey?:numbe
           }
           await loadSchedule(locationId,selectedDate);
         }
-        if(!stopped)setLiveStatus("Attendance synced");
+        if(!stopped)setLiveStatus("Local overrides checked");
       }catch{if(!stopped)setLiveStatus("Sync interrupted · retrying");}
       finally{pending=false;}
     }
@@ -528,7 +531,7 @@ export function ScheduleWorkspaceV3({refreshKey=0,onGenerate}:{refreshKey?:numbe
     }
   }
 
-  async function loadCallOuts(requestedLocationId = locationId, requestedDate = selectedDate, dayStaff: ScheduleStaff[] = staff) {
+  async function loadCallOuts(requestedLocationId = locationId, requestedDate = selectedDate, dayStaff: ScheduleStaff[] = staff, savedCells: ScheduleAssignment[] = []) {
     const generation=latest.current;
     if (!requestedLocationId || requestedLocationId.startsWith("demo-")) {
       setCallOutStaffIds([]);
@@ -549,7 +552,7 @@ export function ScheduleWorkspaceV3({refreshKey=0,onGenerate}:{refreshKey?:numbe
     const ids = data.selectedStaffIds ?? [];
     setCallOutStaffIds(ids);
     setSavedCallOutStaffIds(ids);
-    setFullDayCallOutStaffIds((data.fullDayStaffIds ?? []).filter((id) => dayStaff.some((person) => person.id === id && person.availableSlots.length === 0)));
+    setFullDayCallOutStaffIds((data.fullDayStaffIds ?? []).filter((id) => !savedCells.some(cell=>String(cell.staffId)===id)&&dayStaff.some((person) => person.id === id && person.availableSlots.length === 0)));
     const clientResponse = await fetch(`/api/client-call-outs?locationId=${encodeURIComponent(requestedLocationId)}&date=${encodeURIComponent(requestedDate)}`, { cache: "no-store" });
     const clientData = await readJson<ClientCallOutResponse>(clientResponse);
     if(generation!==latest.current)return;
@@ -599,7 +602,7 @@ export function ScheduleWorkspaceV3({refreshKey=0,onGenerate}:{refreshKey?:numbe
       setGridVersion((current) => current + 1);
       await Promise.all([
         loadUnplacedAssignments(requestedLocationId, requestedDate),
-        loadCallOuts(requestedLocationId, requestedDate, nextStaff),
+        loadCallOuts(requestedLocationId, requestedDate, nextStaff,nextAssignments),
         loadAttendance(requestedLocationId, requestedDate),
       ]);
       if(requestId!==latest.current)return;
@@ -853,10 +856,8 @@ export function ScheduleWorkspaceV3({refreshKey=0,onGenerate}:{refreshKey?:numbe
       setCallOutClientIds(ids);
       setSavedCallOutClientIds(ids);
       setShowCallOutPanel(false);
-      const regenerate = await fetch("/api/schedule/generate", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ locationId, date: selectedDate }) });
-      const generated = await readJson<GenerateResponse>(regenerate);
       await loadSchedule();
-      setStatusMessage(regenerate.ok ? `${ids.length} client call-out(s) saved. The remaining active client coverage was regenerated.` : `Client call-outs saved, but schedule regeneration needs review: ${generated.error || "Unknown error"}`);
+      setStatusMessage("Client call-outs saved. Review conflicts before running Minimal Fix.");
     } catch (error) {
       setStatusMessage(error instanceof Error ? error.message : "Failed to save client call-outs.");
     } finally { setWorking(false); }
@@ -900,36 +901,7 @@ export function ScheduleWorkspaceV3({refreshKey=0,onGenerate}:{refreshKey?:numbe
 
       const added = data.addedCount ?? 0;
       const removed = data.removedCount ?? 0;
-      let scheduleSyncMessage = "";
-
-      if (removed > 0) {
-        const regenerateResponse = await fetch("/api/schedule/generate", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ locationId, date: selectedDate }),
-        });
-        const regenerateData = await readJson<GenerateResponse>(
-          regenerateResponse
-        );
-        scheduleSyncMessage = regenerateResponse.ok
-          ? " Returning staff were restored to the visible grid and the day was regenerated."
-          : ` The call-out was removed, but schedule regeneration needs review: ${regenerateData.error || "unknown regeneration error"}`;
-      } else if (added > 0) {
-        const repairResponse = await fetch("/api/schedule/repair", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            locationId,
-            date: selectedDate,
-            mode: "CALL_OUT",
-          }),
-        });
-        const repairData = await readJson<GenerateResponse>(repairResponse);
-        scheduleSyncMessage = repairResponse.ok
-          ? " Coverage was repaired around the new call-out."
-          : ` The call-out was saved, but automatic repair needs review: ${repairData.error || "unknown repair error"}`;
-      }
-
+      const scheduleSyncMessage = " Saved assignments are unchanged. Review conflicts before running Minimal Fix.";
       await loadSchedule();
 
       setStatusMessage(
@@ -1161,7 +1133,7 @@ export function ScheduleWorkspaceV3({refreshKey=0,onGenerate}:{refreshKey?:numbe
             className="button button-secondary"
             disabled={working || loading || staff.length === 0}
             onClick={() => void requestMinimalFix()}
-            title="Fix Unplaced and uncovered client blocks with the fewest schedule changes. This repair may automatically move/override existing blocks and then repairs staff breaks."
+            title="Fix Unplaced and uncovered client blocks with the fewest schedule changes. Protected assignments must be reviewed separately."
           >
             Minimal Fix
           </button>
@@ -1223,9 +1195,9 @@ export function ScheduleWorkspaceV3({refreshKey=0,onGenerate}:{refreshKey?:numbe
                   <label><input type="checkbox" checked={allDay} disabled={working}
                     onChange={(event) => update(event.target.checked ? { startTime: "08:00", endTime: "20:00" } : { startTime: "08:00", endTime: "12:00" })} /> Whole day (8 AM–8 PM)</label>
                   <div style={{ display: "flex", gap: 6 }}>
-                    <input type="time" min="08:00" max="19:30" step={1800} aria-label={`Start for ${person.name}`} disabled={working || allDay}
+                    <input type="time" min="08:00" max="19:59" step={60} aria-label={`Start for ${person.name}`} disabled={working || allDay}
                       value={row.startTime} style={{ width: "50%", minWidth: 0 }} onChange={(event) => update({ startTime: event.target.value })} />
-                    <input type="time" min="08:30" max="20:00" step={1800} aria-label={`End for ${person.name}`} disabled={working || allDay}
+                    <input type="time" min="08:01" max="20:00" step={60} aria-label={`End for ${person.name}`} disabled={working || allDay}
                       value={row.endTime} style={{ width: "50%", minWidth: 0 }} onChange={(event) => update({ endTime: event.target.value })} />
                   </div>
                 </>}

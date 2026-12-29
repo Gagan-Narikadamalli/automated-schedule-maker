@@ -107,7 +107,7 @@ export async function GET(request: Request) {
         .select("fullName displayCode color")
         .lean(),
       ScheduleAssignment.find({ locationId, date })
-        .populate("clientId", "displayCode color supportLevel teamId")
+        .populate({path:"clientId",select:"displayCode color supportLevel teamId",match:{locationId}})
         .sort({ startTime: 1 })
         .lean(),
       ScheduleAssignment.distinct("date", { locationId }),
@@ -133,6 +133,13 @@ export async function GET(request: Request) {
       clientDocuments as unknown as PlainDatabaseRecord[];
     const plainAssignments =
       assignments as unknown as PlainDatabaseRecord[];
+    // Keep historical columns visible even after deactivation or removal.
+    const activeIds = new Set(plainStaffDocuments.map(member=>String(member._id)));
+    const missingIds = [...new Set(plainAssignments.map(cell=>String(cell.staffId)))].filter(id=>!activeIds.has(id)&&/^[a-f0-9]{24}$/i.test(id));
+    const archived = missingIds.length ? await Staff.find({locationId,_id:{$in:missingIds}}).select("fullName role color").lean() as unknown as PlainDatabaseRecord[] : [];
+    const displayStaff:PlainDatabaseRecord[] = [...plainStaffDocuments,...missingIds.map((id,index)=>({
+      _id:id,fullName:"Former staff "+(index+1),...archived.find(m=>String(m._id)===id),onHold:true
+    }))];
     const clientPresentation = new Map(
       plainClientDocuments.map((client) => [
         String(client._id),
@@ -149,7 +156,10 @@ export async function GET(request: Request) {
       .slice(0, 8);
 
     const absentClientIds = new Set(dayData.input.clients.map((client) => client.id));
-    const clientRows = plainClientDocuments.map((client) => ({ id: String(client._id), code: String(client.displayCode ?? ""), name: firstNameOnly(client.fullName ?? client.displayCode), color: String(client.color ?? "#D9F4EE") }));
+    const linked = (kind:string,id:unknown)=>dayData.calendarByProfile?.[kind+":"+String(id)];
+    const sourceHours = (kind:string,id:unknown)=>dayData.connectedCalendar?(linked(kind,id)?.status??"No linked active profile"):undefined;
+    const currentStaff = (id:unknown)=>dayData.staff.find(person=>person.id===String(id));
+    const clientRows = plainClientDocuments.map((client) => ({ id: String(client._id), code: String(client.displayCode ?? ""), name: firstNameOnly(linked("client",client._id)?.name??client.fullName ?? client.displayCode), imported:sourceHours("client",client._id), color: String(client.color ?? "#D9F4EE") }));
 
     return NextResponse.json({
       clients: clientRows,
@@ -160,20 +170,20 @@ export async function GET(request: Request) {
         const id=String(typeof assignment.clientId==="object"?assignment.clientId?._id:assignment.clientId);
         return !(absentClientIds.has(id) && availableSlotMap.get(String(assignment.staffId))?.includes(String(assignment.startTime)) &&
           effectiveClients.some(c=>c.id===id&&c.requiredSlots.includes(String(assignment.startTime))));
-      }).map(a=>"Review "+(plainStaffDocuments.find(m=>String(m._id)===String(a.staffId))?.fullName??a.staffId)+" at "+a.startTime+" in Minimal Fix. Saved coverage conflicts with availability.")],
+      }).map(a=>"Review "+(displayStaff.find(m=>String(m._id)===String(a.staffId))?.fullName??a.staffId)+" at "+a.startTime+" in Minimal Fix. Saved coverage conflicts with availability.")],
       rosterStaff: plainStaffDocuments.map((member) => ({
         id: String(member._id),
-        name: firstNameOnly(member.fullName),
-        role: String(member.role ?? ""),
+        name: firstNameOnly(linked("employee",member._id)?.name??member.fullName), imported:sourceHours("employee",member._id),
+        role: String(currentStaff(member._id)?.role??member.role ?? ""),
         color: String(member.color ?? "#DCE9F8"),
       })),
       date,
       locationId,
       recentSavedScheduleDates,
-      staff: plainStaffDocuments
+      staff: displayStaff
         .filter((staffMember) => {
           const schedulerMember = dayData.staff.find((record) => record.id === String(staffMember._id));
-          const hasShiftToday = Array.isArray(staffMember.shiftPatterns) && staffMember.shiftPatterns.some(
+          const hasShiftToday = !dayData.connectedCalendar && Array.isArray(staffMember.shiftPatterns) && staffMember.shiftPatterns.some(
             (pattern: PlainDatabaseRecord) => patternMatchesDate(pattern.days ?? [], date)
           );
           const staffId = String(staffMember._id);
@@ -185,8 +195,8 @@ export async function GET(request: Request) {
         })
         .map((staffMember) => ({
           id: String(staffMember._id),
-          name: staffMember.onHold === true ? String(staffMember.fullName ?? "") : firstNameOnly(staffMember.fullName),
-          role: String(staffMember.role ?? ""),
+          name: staffMember.onHold === true ? String(staffMember.fullName ?? "") : firstNameOnly(linked("employee",staffMember._id)?.name??staffMember.fullName),
+          role: String(currentStaff(staffMember._id)?.role??staffMember.role ?? ""),
           color: String(staffMember.color ?? "#DCE9F8"),
           teamId: staffMember.teamId ? String(staffMember.teamId) : null,
           onHold: staffMember.onHold === true,

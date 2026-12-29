@@ -75,7 +75,7 @@ export type DaySchedulerData = {
   previousReferenceDate: string | null;
   historicalReferenceDates: string[];
   review?:Review[];calendarWarnings?: string[];
-  connectedCalendar?:boolean; importedHours?:string[];
+  calendarByProfile?:Record<string,{name:string;status:string}>;connectedCalendar?:boolean; importedHours?:string[];
 };
 
 function formatLocalDate(date: Date): string {
@@ -972,6 +972,7 @@ export async function buildDaySchedulerInput(
   let clientDocuments = rawClients as unknown as DatabaseRecord[];
   const calendarWarnings:string[] = [];
   const importedHours:string[]=[];
+  const calendarByProfile:Record<string,{name:string;status:string}>={};
   if(snapshot){
     const staffOverlay=calendarProfileOverlay(snapshot,staffDocuments,"employee");
     const clientOverlay=calendarProfileOverlay(snapshot,clientDocuments,"client");
@@ -991,6 +992,7 @@ export async function buildDaySchedulerInput(
         person.startDate&&date<person.startDate?"Starts "+person.startDate:
         person.endDate&&date>person.endDate?"Ended "+person.endDate:
         !row?"Review profile":row.calendarRanges.map((range:{startTime:string,endTime:string})=>range.startTime+"–"+range.endTime).join(", ")||"Off";
+      if(row)calendarByProfile[person.kind+":"+row._id]={name:(person.firstName+" "+person.lastName).trim(),status};
       importedHours.push([person.kind==="employee"?"Staff":"Client",person.firstName+" "+person.lastName,status].join(" · "));
     }
     calendarWarnings.push(...staffOverlay.warnings,...clientOverlay.warnings);
@@ -1216,7 +1218,7 @@ export async function buildDaySchedulerInput(
   };
 
   return {
-    input,calendarWarnings,importedHours,connectedCalendar:!!snapshot,review,
+    input,calendarWarnings,calendarByProfile,importedHours,connectedCalendar:!!snapshot,review,
     extendedRules,
     staff,
     clients,

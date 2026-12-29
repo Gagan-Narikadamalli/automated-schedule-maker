@@ -6,7 +6,7 @@ import styles from "./AttendanceManager.module.css";
 type Mode = "IN" | "OUT";
 type PersonType = "staff" | "client";
 type Attendance = { personType: PersonType; personId: string; mode: Mode; startTime: string; endTime: string };
-type Person = { id: string; name: string; color?: string };
+type Person = { id: string; name: string; imported?: string; color?: string };
 type Location = { id: string; name: string };
 function validColor(color: string | undefined): string {
   return color && /^#[0-9a-fA-F]{6}$/.test(color) ? color : "#DCE9F8";
@@ -62,7 +62,8 @@ export function AttendanceManager() {
   }, []);
 
   useEffect(() => {
-    if (!locationId || !date) return;
+    setPeople({staff:[],client:[]});setRecords([]);setSaved([]);setExpanded(null);
+    if (!locationId || !date) {setLoading(false);return;}
     let cancelled = false;
     setLoading(true);
     void (async () => {
@@ -73,16 +74,16 @@ export function AttendanceManager() {
           fetch(`/api/attendance-overrides?${query}`, { cache: "no-store" })
         ]);
         const schedule = await scheduleResponse.json() as {
-          rosterStaff?: Array<{ id: string; name: string; color?: string }>;
-          clients?: Array<{ id: string; name: string; code: string; color?: string }>;
+          rosterStaff?: Array<{ id: string; name: string; imported?: string; color?: string }>;
+          clients?: Array<{ id: string; name: string; code: string; imported?: string; color?: string }>;
           error?: string;
         };
         const overrides = await attendanceResponse.json() as { overrides?: Attendance[]; error?: string };
         if (!scheduleResponse.ok || !attendanceResponse.ok) throw Error(schedule.error || overrides.error || "Unable to load attendance");
         if (cancelled) return;
         setPeople({
-          staff: (schedule.rosterStaff ?? []).map((item) => ({ id: item.id, name: item.name, color: item.color })),
-          client: (schedule.clients ?? []).map((item) => ({ id: item.id, name: item.code || item.name, color: item.color })),
+          staff: (schedule.rosterStaff ?? []).map((item) => ({ id: item.id, name: item.name, imported:item.imported, color: item.color })),
+          client: (schedule.clients ?? []).map((item) => ({ id: item.id, name: item.code || item.name, imported:item.imported, color: item.color })),
         });
         setRecords(overrides.overrides ?? []);
         setSaved(overrides.overrides ?? []);
@@ -123,9 +124,9 @@ export function AttendanceManager() {
       setSaving(true);
       setMessage("");
       if (current.some((entry) => entry.startTime < "08:00" || entry.endTime > "20:00" ||
-        entry.startTime >= entry.endTime || !/^(?:[01]\d|2[0-3]):(?:00|30)$/.test(entry.startTime) ||
-        !/^(?:[01]\d|2[0-3]):(?:00|30)$/.test(entry.endTime))) {
-        throw Error("Time ranges must use 30-minute intervals between 8:00 AM and 8:00 PM, with end later than start.");
+        entry.startTime >= entry.endTime || !/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(entry.startTime) ||
+        !/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(entry.endTime))) {
+        throw Error("Time ranges must be between 8:00 AM and 8:00 PM, with end later than start.");
       }
       const response = await fetch("/api/attendance-overrides", {
         method: "PUT", headers: { "Content-Type": "application/json" },
@@ -143,7 +144,7 @@ export function AttendanceManager() {
     <section className={styles.context}>
       <div className={styles.heading}>
         <h2>Live attendance</h2>
-        <p>Select a person to change only that day's attendance. Regular shifts and client attendance patterns remain unchanged.</p>
+        <p>Date-specific overrides stay in the scheduler. Call-outs block overlapping slots. Call-ins add complete 30-minute slots.</p>
       </div>
       <div className={styles.contextFields}>
         <label>Location<select value={locationId} onChange={(event) => setLocationId(event.target.value)} disabled={saving || loading}>
@@ -194,12 +195,13 @@ export function AttendanceManager() {
               <span className={styles.avatar} aria-hidden="true">{initials(person.name)}</span>
               <span className={styles.personInfo}>
                 <span className={styles.personName}>{person.name}</span>
+                {person.imported&&<span className={styles.personMeta}>Calendar · {person.imported}</span>}
                 <span className={styles.personMeta}>{record
-                  ? `${record.mode === "IN" ? "Available" : "Away"} · ${record.startTime === "08:00" && record.endTime === "20:00" ? "Whole day" : `${friendlyTime(record.startTime)} – ${friendlyTime(record.endTime)}`}`
-                  : "Regular attendance schedule"}</span>
+                  ? `Manager override · ${record.mode === "IN" ? "Available" : "Away"} · ${record.startTime === "08:00" && record.endTime === "20:00" ? "Whole day" : `${friendlyTime(record.startTime)} – ${friendlyTime(record.endTime)}`}`
+                  : person.imported?"No manager override":"Manual schedule"}</span>
               </span>
               <span className={`${styles.status} ${record?.mode === "IN" ? styles.calledIn : record?.mode === "OUT" ? styles.calledOut : ""}`}>
-                {record?.mode === "IN" ? "Call In" : record?.mode === "OUT" ? "Call Out" : "Normal"}
+                {record?.mode === "IN" ? "Call In" : record?.mode === "OUT" ? "Call Out" : "No override"}
               </span>
               <span className={styles.editHint}>{open ? "Close" : "Edit"} <span aria-hidden="true">{open ? "▴" : "▾"}</span></span>
             </button>
@@ -222,9 +224,9 @@ export function AttendanceManager() {
                   onChange={(event) => update(person.id, { ...record, startTime: "08:00", endTime: event.target.checked ? "20:00" : "12:00" })} />
                   Whole day · 8:00 AM–8:00 PM</label>
                 {!wholeDay && <div className={styles.times}>
-                  <label>From<input type="time" min="08:00" max="19:30" step={1800} value={record.startTime}
+                  <label>From<input type="time" min="08:00" max="19:59" step={60} value={record.startTime}
                     onChange={(event) => update(person.id, { ...record, startTime: event.target.value })} /></label>
-                  <label>To<input type="time" min="08:30" max="20:00" step={1800} value={record.endTime}
+                  <label>To<input type="time" min="08:01" max="20:00" step={60} value={record.endTime}
                     onChange={(event) => update(person.id, { ...record, endTime: event.target.value })} /></label>
                 </div>}
                 <p className={styles.previewLine}>{record.mode === "IN" ? "Available for scheduling" : "Unavailable for scheduling"} from {friendlyTime(record.startTime)} to {friendlyTime(record.endTime)}.</p>
@@ -235,7 +237,7 @@ export function AttendanceManager() {
         {!filtered.length && <p className={styles.message}>No matching {group === "staff" ? "staff" : "clients"}.</p>}
       </div>}
       <div className={styles.footer}>
-        <p role="status">{message || "Call-ins add availability; call-outs block it. Saving repairs coverage and keeps valid assignments."}</p>
+        <p role="status">{message || "Call-ins add availability; call-outs block it. Saving leaves assignments in place until you run Minimal Fix."}</p>
         <div className={styles.saveGroup}>
           {dirty && <span className={styles.unsavedLabel}>Unsaved changes · {unsavedCount} affected record(s)</span>}
           <button className={styles.save} type="button" disabled={loading || saving || !dirty} onClick={() => void save()}>

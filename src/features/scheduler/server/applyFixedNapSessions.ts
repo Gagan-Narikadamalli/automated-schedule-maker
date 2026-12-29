@@ -1,4 +1,4 @@
-import { getSlotsInsideTimeRange } from "@/features/scheduler/engine/dateUtils";
+import { getEndTimeForSlot,getSlotsInsideTimeRange } from "@/features/scheduler/engine/dateUtils";
 import { selectThirtyMinuteNapSlots } from "@/features/scheduler/engine/napWindowPlacement";
 import type {
   NapPriorityCategory,
@@ -178,11 +178,12 @@ export async function applyFixedNapSessions(
     if (override) {
       const changedSlots = new Set(getSlotsInsideTimeRange(String(override.startTime), String(override.endTime)));
       if (override.mode === "OUT") {
+        const available=(slot:string)=>slot>=String(override.endTime)||getEndTimeForSlot(slot)<=String(override.startTime);
         nextClient = {
           ...nextClient,
-          requiredSlots: nextClient.requiredSlots.filter((slot) => !changedSlots.has(slot)),
-          napSlots: nextClient.napSlots.filter((slot) => !changedSlots.has(slot)),
-          speechSlots: nextClient.speechSlots.filter((slot) => !changedSlots.has(slot)),
+          requiredSlots: nextClient.requiredSlots.filter(available),
+          napSlots: nextClient.napSlots.filter(available),
+          speechSlots: nextClient.speechSlots.filter(available),
         };
       } else if (override.mode === "IN") {
         const required = new Set(nextClient.requiredSlots);

@@ -129,11 +129,38 @@ global.fetch = async (url, init) => {
       },
     ];
     assert.deepEqual((await run()).staff[0].availableSlots, ["10:00", "10:30"]);
+    overrides = [
+      {
+        personId: "Client" + code,
+        personType: "client",
+        mode: "OUT",
+        startTime: "09:45",
+        endTime: "10:15",
+      },
+    ];
+    day = await build(code, "2026-12-29", true);
+    assert.deepEqual(day.clients[0].requiredSlots, ["10:30"]);
+    assert.equal(
+      day.calendarByProfile["client:Client" + code].status,
+      "09:15–11:00",
+    );
+    assert.equal(
+      day.calendarByProfile["employee:Staff" + code].status,
+      "09:15–11:00",
+    );
+    assert.equal(
+      mongoose.models.Staff.rows.filter((r) => r.locationId === code).length,
+      1,
+    );
+    assert.equal(
+      mongoose.models.Client.rows.filter((r) => r.locationId === code).length,
+      1,
+    );
     broken = true;
     await assert.rejects(run, /Live calendar unavailable/);
     manual = true;
     await run();
-    assert.equal(calls, 8);
+    assert.equal(calls, 9);
     calls = 0;
     console.log(code, "shared input integration passed");
   }

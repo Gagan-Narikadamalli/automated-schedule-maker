@@ -1,4 +1,3 @@
-import { POST as repair } from "@/app/api/schedule/repair/route";
 import { signature } from "@/features/attendance/live";
 import { NextResponse } from "next/server";
 import { requireApiSession, sessionCanAccessLocation, sessionHasAnyRole, SCHEDULE_WRITE_ROLES, forbiddenResponse } from "@/lib/api/auth";
@@ -10,10 +9,10 @@ import { ClientCallOut } from "@/models/ClientCallOut";
 import { ClientAttendanceException } from "@/models/ClientAttendanceException";
 import { Staff } from "@/models/Staff";
 import { Client } from "@/models/Client";
-import { ScheduleAssignment } from "@/models/ScheduleAssignment";
+
 
 type AttendanceSelection = { personId: string; personType: "staff" | "client"; mode: "IN" | "OUT"; startTime: string; endTime: string };
-const TIME = /^(?:[01]\d|2[0-3]):(?:00|30)$/;
+const TIME = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 const DAY_START = "08:00";
 const DAY_END = "20:00";
@@ -38,7 +37,7 @@ async function readAttendance(request:Request, holdingLease:boolean) {
     const db=await connectToDatabase();
     if(!holdingLease && await db.connection.db!.collection<{_id:string;expires:Date}>("attendance_locks")
         .findOne({_id:locationId+":"+date,expires:{$gt:new Date()}}))
-      return NextResponse.json({error:"Attendance repair is running. Retry shortly."},{status:409});
+      return NextResponse.json({error:"Attendance is being saved. Retry shortly."},{status:409});
     const [saved, legacyStaff, legacyClients, legacyClientChanges] = await Promise.all([
       AttendanceOverride.find({ locationId, date }).lean(),
       CallOut.find({ locationId, date }).lean(),
@@ -96,7 +95,7 @@ export async function PUT(request: Request) {
       !TIME.test(item.startTime) || !TIME.test(item.endTime) ||
       item.startTime < DAY_START || item.endTime > DAY_END || item.endTime <= item.startTime
     ) || new Set(entries.map((item) => item.personId)).size !== entries.length) {
-      return NextResponse.json({ error: "Use one call-in or call-out per person, with 30-minute time boundaries between 8:00 AM and 8:00 PM." }, { status: 400 });
+      return NextResponse.json({ error: "Use one call-in or call-out per person, with valid time boundaries between 8:00 AM and 8:00 PM." }, { status: 400 });
     }
     await connectToDatabase();
     const Model = personType === "staff" ? Staff : Client;
@@ -123,9 +122,9 @@ export async function PUT(request: Request) {
       if(signature(current.filter(r=>r.personType===personType))!==signature(body.previous))
         return NextResponse.json({error:"Another manager changed attendance. Refresh before saving."},{status:409});
     }
-    const hadSchedule=await ScheduleAssignment.exists({locationId,date});
+
     const before = await AttendanceOverride.find({ locationId, date, personType }).lean();
-    const cleared = await db.connection.transaction(async session=>{
+    await db.connection.transaction(async session=>{
     await AttendanceOverride.deleteMany({ locationId, date, personType },{session});
     if (entries.length) await AttendanceOverride.insertMany(entries.map((item) => ({
       locationId, date, personType, personId: item.personId,
@@ -146,46 +145,15 @@ export async function PUT(request: Request) {
       await ClientCallOut.deleteMany({ locationId, date },{session});
       await ClientAttendanceException.deleteMany({ locationId, date },{session});
     }
-    // A confirmed absence supersedes even manually locked time blocks:
-    // an unavailable person cannot keep assigned clients or breaks.
-    const absenceWindows = entries.filter((item) => item.mode === "OUT");
-    const invalidated = absenceWindows.map((item) => ({
-      ...(personType === "staff" ? { staffId: item.personId } : { clientId: item.personId }),
-      startTime: { $gte: item.startTime, $lt: item.endTime },
-    }));
-    const cleared = invalidated.length > 0
-      ? await ScheduleAssignment.deleteMany({
-          locationId, date, $or: invalidated,
-        },{session})
-      : { deletedCount: 0 };
-
-      return {deletedCount:cleared.deletedCount};
     });
-    let message="Attendance saved. No existing schedule to repair.";
-    let repaired=false;
-    if(hadSchedule){
-      message="Attendance saved. Automatic repair failed. Run Minimal Fix to review coverage.";
-      try{
-        const response=await repair(new Request("http://internal/api/schedule/repair",{
-          method:"POST",body:JSON.stringify({locationId,date,mode:"CALL_OUT"})
-        }));
-        const result=await response.json();
-        if(response.ok && result.success){
-          repaired=true;
-          const remaining=result.uncoveredRequirements.length;
-          message="Attendance saved. Added "+result.addedAssignmentCount+" blocks. "+
-            (remaining?remaining+" uncovered blocks need review.":"All required blocks covered.");
-          if(result.unplacedBreakStaffIds?.length)message+=" "+result.unplacedBreakStaffIds.length+" breaks need review.";
-        }
-      }catch{console.error("Attendance repair failed",date);}
-    }
+    const message="Attendance saved. Existing assignments are unchanged. Review conflicts on the schedule and run Minimal Fix when ready.";
     await writeAuditLog({
       locationId, userId: auth.session.userId, action: "SYNC",
       entityType: "ATTENDANCE_OVERRIDES", entityId: `${personType}:${date}`,
       summary: `Updated ${entries.length} ${personType} attendance override(s) for ${date}.`,
       before, after: entries,
     });
-    return NextResponse.json({ success: true, message, repaired, overrides: entries, clearedAssignmentCount: cleared.deletedCount });
+    return NextResponse.json({ success: true, message, repaired:false, overrides: entries, clearedAssignmentCount:0 });
     } finally { await leases.deleteOne({_id:key,owner}); }
   } catch (error) {
     console.error("Failed to save attendance windows:", error);

@@ -73,6 +73,13 @@ assert.deepEqual(
 );
 async function testConnection() {
   const originalFetch = globalThis.fetch;
+  const complete = {
+    ...snapshot,
+    people: [
+      ...snapshot.people,
+      { ...snapshot.people[0], kind: "client", firstName: "Client" },
+    ],
+  };
   const previousUrl = process.env.SOS_CALENDAR_API_URL,
     previousToken = process.env.SOS_CALENDAR_API_TOKEN;
   process.env.SOS_CALENDAR_API_URL = "https://calendar.example";
@@ -88,14 +95,19 @@ async function testConnection() {
         "Bearer synthetic-test-token",
       );
       assert.equal(init?.redirect, "error");
-      return Response.json(snapshot);
+      return Response.json(complete);
     };
     assert.deepEqual(
       await getCalendarSnapshot("PARSIPPANY", snapshot.date),
-      snapshot,
+      complete,
+    );
+    globalThis.fetch = async () => Response.json(snapshot);
+    await assert.rejects(
+      () => getCalendarSnapshot("PARSIPPANY", snapshot.date),
+      /Live calendar unavailable/,
     );
     globalThis.fetch = async () =>
-      Response.json({ ...snapshot, location: "LIVINGSTON" });
+      Response.json({ ...complete, location: "LIVINGSTON" });
     await assert.rejects(
       () => getCalendarSnapshot("PARSIPPANY", snapshot.date),
       /Live calendar unavailable/,
